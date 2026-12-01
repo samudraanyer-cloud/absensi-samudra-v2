@@ -173,7 +173,7 @@ Ditemukan **21 pernyataan CREATE TABLE** dengan **20 nama tabel unik**; `pesan_c
                                                               |
 [Browser Dashboard/Panel] --HTTP--> [api_server.py / FastAPI] +--> [dashboard_web.py / panel_admin.py]
                                             |
-                                            +--> /api/absen*, /api/wa/libur, /dashboard*, /panel*
+                                            +--> /api/absen*, /api/status, /dashboard*, /panel*
 
 [HP Karyawan di WiFi Toko/Cabang] --HTTP--> [shop_agent.py di box cabang]
                                                     |
