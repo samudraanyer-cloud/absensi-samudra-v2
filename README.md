@@ -14,7 +14,7 @@ web dashboard, dan penjadwal harian.
 | `dashboard_web.py` | tampilan dashboard |
 | `panel_admin.py` | panel teknis (berkas, DB, log, backup, diagnosa) |
 | `laporan.py` / `slip_pdf.py` | laporan & slip gaji PDF |
-| `wa_libur.py` | webhook pesan libur dari WhatsApp |
+|  | webhook pesan libur dari WhatsApp |
 | `shop_agent.py` | agen di box cabang (jembatan absen ke pusat) |
 | `pemasangan-cabang.sh` | pemasangan box cabang dari nol |
 

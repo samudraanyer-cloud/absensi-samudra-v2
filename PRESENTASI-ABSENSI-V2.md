@@ -74,7 +74,6 @@
 | Aktor sistem | Peran | Bukti |
 |---|---|---|
 | Agen cabang (`shop_agent.py`) | Menerima request absen di LAN toko, baca MAC lokal, forward ke server pusat dengan header toko/klien | `shop_agent.py:1-120` |
-| Webhook WA `/api/wa/libur` | Terima pesan WA libur, parse, catat/validasi | `api_server.py:382-414`, `wa_libur.py:1-117` |
 | Loop background | Rekap channel harian, rollover libur, pengumuman/tanya lembur | `run.py:137-163`, `bot.py:8223-8682` |
 
 ## 4) Peta Fitur Utama
@@ -122,11 +121,13 @@
 3. Saat gaji diproses/diterima, fungsi payroll/terima gaji mengurus net salary, bonus reset, kasbon settled/cicilan, dan status payroll (`database.py:446-554`, handler `gaji:terima:*`, `slip2:tandai_ya:*` di `bot.py:1095-1138`, `bot.py:5000-5200`).
 4. Karyawan melihat status di menu Bonus/Gaji dan riwayat; admin mendapat jejak/audit bila tindakan manual.
 
-### Alur 4 — Pesan libur dari WhatsApp masuk ke sistem
-1. WA agent/webhook mengirim POST ke `/api/wa/libur` dengan token bearer (`api_server.py:382-414`, token dari env `WA_AGENT_TOKEN` / `wa_libur.py:23-31`).
-2. `wa_libur.proses_pesan` mendeteksi kata libur, parse tanggal ("besok", hari, tanggal eksplisit), mencocokkan nama karyawan (`wa_libur.py:33-117`, `database.py:3087-3305`).
-3. Jika cocok satu karyawan dan tanggal jelas, sistem mencatat libur via `db.catat_libur`; jika tidak, disimpan sebagai `tidak_dikenali/bukan_libur/ditolak` di `wa_leave_messages` (`wa_libur.py:85-117`, `database.py:3087-3200`).
-4. Dampak: admin dapat meninjau riwayat pesan WA; libur mempengaruhi tampilan status harian/rekap/aturan lembur.
+### Alur 4 — Karyawan mengajukan libur lewat Telegram (bot)
+1. Karyawan buka menu `🏖️ Libur` (`bot.py:1159-1353`) lalu pilih hari: hari ini, besok, atau tanggal lain.
+2. Bot mencatat lewat `catat_libur` (tabel `leaves`) dan mengumumkan ke channel supaya rekan kerja tahu.
+3. Admin dapat melihat/menambah/menghapus libur di Panel Admin → Libur, atau lewat `admin:libur_*` di bot.
+4. Libur mempengaruhi status harian di dashboard, rekap, dan aturan lembur.
+
+> Catatan: jalur libur lewat webhook WhatsApp **sudah dihapus** — satu jalur saja, yaitu Telegram, supaya tidak ada dua sumber kebenaran.
 
 ## 7) Struktur Data / Informasi yang Dikelola
 
@@ -178,7 +179,6 @@ Ditemukan **21 pernyataan CREATE TABLE** dengan **20 nama tabel unik**; `pesan_c
                                                     |
                                                     +--forward + header toko/IP/MAC--> [api_server.py pusat]
 
-[WA agent] --POST token--> /api/wa/libur --> [wa_libur.py parser] --> [database.py]
 ```
 
 ### Komponen utama
@@ -218,7 +218,6 @@ Ditemukan **21 pernyataan CREATE TABLE** dengan **20 nama tabel unik**; `pesan_c
 - **Payroll & kasbon settlement**: menyentuh saldo, potongan, status lunas (`database.py:446-554`, `bot.py:4575-5200`).
 - **Absen manual/koreksi**: bisa mengubah bonus/peringkat/audit (`database.py:1624-1887`).
 - **Role/admin management & nonaktifkan karyawan**: ada proteksi admin terakhir dan frasa konfirmasi (`database.py:3559-3905`).
-- **Webhook WA libur**: endpoint eksternal dengan token; salah parsing bisa salah catat libur (`api_server.py:382-414`, `wa_libur.py:85-117`).
 
 ### Bagian yang mungkin membingungkan pengguna
 - **Istilah bonus/OnTime/GerCep/peringkat** bisa membingungkan tanpa penjelasan; bot sudah punya "Tentang Bonus" tapi tetap konsep padat (`bot.py:931-1010`).
@@ -544,7 +543,7 @@ Total handler callback: **180** (dari `grep -nE "@router.callback_query" bot.py`
 
 ### C. Route web
 
-#### C1. `api_server.py` (`@app.get/@app.post`, 26 route)
+#### C1. `api_server.py` (`@app.get/@app.post`, 25 route — endpoint WA sudah dihapus)
 
 | Method | Path | Fungsi | Baris |
 |---|---|---|---:|
@@ -552,7 +551,6 @@ Total handler callback: **180** (dari `grep -nE "@router.callback_query" bot.py`
 | GET | `/api/absen-toko` | `endpoint_absen_toko` | 133 |
 | GET | `/api/absen-tes` | `endpoint_absen_tes` | 205 |
 | GET | `/api/absen-lokasi` | `endpoint_absen_lokasi` | 314 |
-| POST | `/api/wa/libur` | `endpoint_wa_libur` | 382 |
 | GET | `/api/status` | `api_status` | 415 |
 | GET | `/dashboard/masuk` | `web_login_form` | 443 |
 | POST | `/dashboard/masuk` | `web_login_proses` | 449 |
