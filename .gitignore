@@ -1,0 +1,13 @@
+.env
+*.db
+*.db-*
+*.sqlite
+venv/
+__pycache__/
+*.pyc
+*.bak*
+*.probe
+slips/
+laporan/
+channel-tertahan.log
+*.log
