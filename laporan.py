@@ -153,8 +153,7 @@ BALIK_SORTIR = {"tanggal_desc": "tanggal", "tanggal_asc": "tanggal_asc",
                 "nama_az": "nama", "id_asc": "emp"}
 
 # Jenis libur disimpan sebagai kode Inggris di DB; laporan harus berbahasa Indonesia.
-LABEL_LIBUR = {"today": "hari ini", "tomorrow": "besok", "other": "lainnya",
-               "wa": "WA"}
+LABEL_LIBUR = {"today": "hari ini", "tomorrow": "besok", "other": "lainnya"}
 
 
 def label_libur(kode: str) -> str:

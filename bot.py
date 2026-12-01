@@ -37,7 +37,6 @@ DASHBOARD_URL = os.getenv("DASHBOARD_URL") or (SERVER_PUBLIC_URL + "/dashboard")
 BOT_URL = (os.getenv("BOT_URL") or "https://t.me/SamudraAbsenbot").strip()
 # Tautan deep-link: langsung membuka menu Bonus & Gaji di dalam bot.
 LINK_BONUS = f"{BOT_URL}?start=bonus"
-WA_GROUP_URL = os.getenv("WA_GROUP_URL") or "https://chat.whatsapp.com/EnCEqzewdHTHedWrZcgeiB?s=cl&p=a&iam=2"
 
 router = Router()
 
@@ -1208,7 +1207,6 @@ async def cb_libur_klik(cb: CallbackQuery) -> None:
         inline_keyboard=[
             [InlineKeyboardButton(text="Libur Hari Ini", callback_data="libur:set:today")],
             [InlineKeyboardButton(text="Libur Besok", callback_data="libur:set:tomorrow")],
-            [InlineKeyboardButton(text="💬 Grup WA Libur", url=WA_GROUP_URL)],
             [InlineKeyboardButton(text="⬅️ Kembali", callback_data="back:libur")],
         ]
     )
