@@ -528,14 +528,6 @@ def cek_token() -> dict:
             "detail": f"panjang {n} karakter" + ("" if n >= 20 else " → disarankan ≥20")}
 
 
-def cek_wa() -> dict:
-    rc, out = sh(["systemctl", "is-active", "wa-agent"])
-    if out.strip() == "active":
-        return {"status": "ok", "judul": "Agen WhatsApp libur", "detail": "aktif"}
-    return {"status": "warn", "judul": "Agen WhatsApp libur",
-            "detail": "tidak ada service wa-agent → webhook /api/wa/libur tanpa pengirim"}
-
-
 def ringkas_data() -> str:
     hari_ini = datetime.now().strftime("%Y-%m-%d")
     bulan = bulan_ini()
@@ -561,7 +553,7 @@ def ringkas_data() -> str:
 def kumpulkan_cek() -> list[dict]:
     hasil = []
     for fn in (cek_layanan, cek_port, cek_db, cek_bot, cek_testmode, cek_konfig_ip,
-               cek_shops, cek_backup, cek_disk, cek_log, cek_ssh, cek_token, cek_wa):
+               cek_shops, cek_backup, cek_disk, cek_log, cek_ssh, cek_token):
         try:
             hasil.append(fn())
         except Exception as exc:  # noqa: BLE001
@@ -1197,13 +1189,9 @@ async def libur(request: Request):
         "SELECT l.leave_date, l.emp_id, e.full_name, l.leave_type, l.created_at"
         " FROM leaves l LEFT JOIN employees e ON e.emp_id = l.emp_id"
         " ORDER BY l.leave_date DESC LIMIT 100")
-    wa = tabel_sql(
-        "SELECT m.created_at, m.sender_name, m.wa_sender, m.message, m.leave_date, m.emp_id, m.status"
-        " FROM wa_leave_messages m ORDER BY m.id DESC LIMIT 60")
     kartu = "".join([
         kpi("Libur mendatang", str(len(mendatang)), "hari ini & setelahnya"),
         kpi("Total catatan libur", str(len(semua))),
-        kpi("Pesan WA libur", str(len(wa)), "terakhir 60"),
     ])
     isi = f"""<div class="grid">{kartu}</div>
     <h2>Libur mendatang</h2>
@@ -1211,11 +1199,7 @@ async def libur(request: Request):
                   [(x[0], x[1], x[2], x[3], x[4]) for x in mendatang], "tidak ada libur mendatang")}
     <h2>Riwayat libur</h2>
     {tampil_tabel(["Tanggal", "ID", "Nama", "Jenis", "Dicatat"],
-                  [(x[0], x[1], x[2], x[3], x[4]) for x in semua], "belum ada catatan libur")}
-    <h2>Pesan grup WhatsApp (pengajuan libur)</h2>
-    {tampil_tabel(["Waktu", "Pengirim", "Nomor", "Pesan", "Tanggal libur", "Karyawan", "Status"],
-                  [(x[0], x[1], x[2], x[3], x[4], x[5], x[6]) for x in wa],
-                  "belum ada pesan masuk — agen WhatsApp belum berjalan")}"""
+                  [(x[0], x[1], x[2], x[3], x[4]) for x in semua], "belum ada catatan libur")}"""
     return page(request, "/libur", "Libur", isi)
 
 
@@ -1686,9 +1670,6 @@ async def laporan(request: Request, teks: int = 0):
     kasbon_aktif = ang("SELECT COALESCE(SUM(amount),0) n FROM cash_advances"
                        " WHERE status IN ('pending','approved')")
     n_libur = ang("SELECT COUNT(*) n FROM leaves WHERE leave_date>=?", (hari_ini,))
-    n_wa = ang("SELECT COUNT(*) n FROM wa_leave_messages")
-    status_wa = ", ".join(f"{r['status']}={r['n']}" for r in
-                          q("SELECT status, COUNT(*) n FROM wa_leave_messages GROUP BY status")) or "kosong"
     tabel_karyawan = chr(10).join(
         f"- {s['emp_id']} | {s['full_name']} | {s['role']} | {s['salary_type']}"
         f" | pokok {rp(s['base_salary'])} | bonus {rp(s['bonus_balance'])}"
@@ -1717,7 +1698,6 @@ Database: {DB_PATH} ({hum(DB_PATH.stat().st_size) if DB_PATH.exists() else '-'})
 - total saldo bonus: {rp(saldo)} · bonus masuk bulan ini: {rp(bonus_masuk)}
 - gaji dibayar bulan ini: {rp(gaji_bulan)} ({n_slip} slip)
 - kasbon aktif: {rp(kasbon_aktif)} · libur mendatang: {n_libur}
-- pesan WA libur: {n_wa} (status: {status_wa})
 
 ### Karyawan
 {tabel_karyawan}
@@ -1823,7 +1803,7 @@ async def pengaturan(request: Request):
         for i, (nama, nilai) in enumerate(kolom))
 
     daftar_env = [
-        "BOT_TOKEN", "CHANNEL_ID", "ADMIN_TG_ID", "ADMIN_TOKEN", "WA_AGENT_TOKEN",
+        "BOT_TOKEN", "CHANNEL_ID", "ADMIN_TG_ID", "ADMIN_TOKEN",
         "COMPANY_NAME", "SERVER_PUBLIC_URL", "PORT", "TEST_MODE", "READ_ONLY",
         "SERVICE", "DB_PATH", "AI_MODEL",
     ]

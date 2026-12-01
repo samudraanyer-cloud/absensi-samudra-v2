@@ -2177,7 +2177,6 @@ _EMP_REF: Dict[str, List[str]] = {
     "payrolls": ["emp_id"],
     "registrations": ["emp_id", "matched_emp_id"],
     "name_requests": ["emp_id"],
-    "wa_leave_messages": ["emp_id"],
 }
 
 
@@ -3080,44 +3079,6 @@ def tautkan_telegram(emp_id: str, telegram_id: int, telegram_name: str = "",
     return True, f"Akun Telegram terhubung ke ID <code>{emp_id}</code>."
 
 
-# =====================================================================
-# LIBUR DARI PESAN WHATSAPP ("besok libur ya")
-# =====================================================================
-WA_SCHEMA = """
-CREATE TABLE IF NOT EXISTS wa_leave_messages (
-    id             INTEGER PRIMARY KEY AUTOINCREMENT,
-    wa_sender      TEXT,
-    sender_name    TEXT,
-    message        TEXT NOT NULL,
-    leave_date     TEXT,
-    emp_id         TEXT,
-    status         TEXT NOT NULL DEFAULT 'baru'
-                   CHECK (status IN ('baru', 'tercatat', 'tidak_dikenali', 'bukan_libur')),
-    created_at     TEXT NOT NULL
-);
-"""
-
-
-def init_wa_leaves() -> None:
-    with get_conn() as conn:
-        conn.executescript(WA_SCHEMA)
-        conn.commit()
-
-
-def catat_pesan_wa(wa_sender: str, sender_name: str, message: str,
-                   emp_id: Optional[str], leave_date: Optional[str], status: str) -> int:
-    init_wa_leaves()
-    with get_conn() as conn:
-        cur = conn.execute(
-            """INSERT INTO wa_leave_messages
-               (wa_sender, sender_name, message, leave_date, emp_id, status, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (wa_sender, sender_name, message, leave_date, emp_id, status, now_str()),
-        )
-        conn.commit()
-        return cur.lastrowid
-
-
 def set_status_libur(emp_id: str, tanggal: str, status: str) -> None:
     """Ubah status satu catatan libur (AKTIF_HARI_INI / TERJADWAL_BESOK)."""
     with get_conn() as conn:
@@ -3312,14 +3273,6 @@ def cari_karyawan_dari_nama(nama: str) -> List[Dict[str, Any]]:
         if nama == tampil or nama == panggilan or nama in tampil:
             hasil.append(e)
     return hasil
-
-
-def riwayat_pesan_wa(limit: int = 20) -> List[Dict[str, Any]]:
-    init_wa_leaves()
-    with get_conn() as conn:
-        return [dict(r) for r in conn.execute(
-            "SELECT * FROM wa_leave_messages ORDER BY id DESC LIMIT ?", (limit,)
-        ).fetchall()]
 
 
 def _total_bonus_ledger(conn, emp_id: str) -> int:

@@ -2403,7 +2403,7 @@ def _panduan_pusat_2() -> str:
         "  Salin seluruh isi paket ke <code>/opt/absensi-v2</code>\n"
         "  (bot.py, run.py, api_server.py, database.py, laporan.py, "
         "slip_pdf.py, panel_admin.py, dashboard_web.py, load_env.py, "
-        "shop_agent.py, wa_libur.py, folder laporan/) — atau dari arsip "
+        "shop_agent.py, folder laporan/) — atau dari arsip "
         "backup <code>.tar.gz</code>.\n\n"
         "<b>3) Virtual environment &amp; pustaka</b>\n"
         "  <code>cd /opt/absensi-v2</code>\n"

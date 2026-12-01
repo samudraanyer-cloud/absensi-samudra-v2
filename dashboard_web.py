@@ -432,7 +432,6 @@ def dashboard_ringkasan(request: Request) -> HTMLResponse:
                FROM payrolls p JOIN employees e ON e.emp_id=p.emp_id
                WHERE p.accept_status IN ('pending','draft')"""
         ).fetchall()
-        pesan_wa = db.riwayat_pesan_wa(5)
         daftar_emp = c.execute(
             "SELECT emp_id, full_name FROM employees "
             "WHERE is_active = 1 AND role <> 'admin' ORDER BY full_name").fetchall()
@@ -481,14 +480,6 @@ def dashboard_ringkasan(request: Request) -> HTMLResponse:
         f"<td class='num strong'>{_rp(r['total_bonus'])}</td>"
         f"<td><span class='pill wait'>Menunggu</span></td></tr>" for r in antre) \
         or "<tr><td colspan='3' class='empty'>Tidak ada gaji menunggu</td></tr>"
-
-    baris_wa = "".join(
-        f"<tr><td><div class='cell-name'>{html.escape(r['sender_name'] or '—')}</div></td>"
-        f"<td class='clamp'>{html.escape(r['message'][:40])}</td>"
-        f"<td class='nowrap muted'>{r['leave_date'] or '—'}</td>"
-        f"<td><span class='pill neutral'>{html.escape(str(r['status']))}</span></td></tr>"
-        for r in pesan_wa) \
-        or "<tr><td colspan='4' class='empty'>Belum ada pesan</td></tr>"
 
     isi = f"""
     <div class="page-head">
@@ -560,11 +551,6 @@ def dashboard_ringkasan(request: Request) -> HTMLResponse:
     <div class="table-wrap"><table>
       <thead><tr><th>Nama</th><th>Bonus</th><th>Status</th></tr></thead>
       <tbody>{baris_gaji}</tbody>
-    </table></div>
-    <h2>Pesan WhatsApp libur (5 terakhir)</h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th>Pengirim</th><th>Pesan</th><th>Tanggal</th><th>Status</th></tr></thead>
-      <tbody>{baris_wa}</tbody>
     </table></div>
     """
     return HTMLResponse(_layout("Ringkasan", isi))

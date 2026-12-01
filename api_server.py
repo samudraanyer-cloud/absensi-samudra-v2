@@ -379,39 +379,6 @@ async def endpoint_absen_lokasi(request: Request, emp_id: str, toko: str | None 
         200, "✅")
 
 
-@app.post("/api/wa/libur")
-async def endpoint_wa_libur(request: Request):
-    """Webhook pesan grup WhatsApp untuk pengajuan libur.
-
-    Keamanan: header X-WA-Token harus sama dengan WA_AGENT_TOKEN di .env.
-    Semua pesan disimpan; yang berisi kata libur + nama karyawan + tanggal
-    otomatis tercatat di tabel leaves.
-    """
-    import wa_libur
-
-    token = os.getenv("WA_AGENT_TOKEN") or (wa_libur._token())
-    if token and request.headers.get("x-wa-token") != token:
-        return JSONResponse({"ok": False, "error": "token salah"}, status_code=401)
-
-    try:
-        data = await request.json()
-    except Exception:
-        return JSONResponse({"ok": False, "error": "body harus JSON"}, status_code=400)
-
-    pesan = (data.get("message") or "").strip()
-    pengirim = str(data.get("sender") or "")
-    nama = (data.get("sender_name") or "").strip()
-    if not pesan:
-        return JSONResponse({"ok": False, "error": "message kosong"}, status_code=400)
-
-    kode, hasil = wa_libur.proses_pesan(pengirim, nama, pesan)
-    try:
-        print(f"[wa-libur] {nama or pengirim}: {pesan[:60]} -> {hasil}", flush=True)
-    except Exception:
-        pass
-    return JSONResponse(hasil, status_code=kode)
-
-
 @app.get("/api/status")
 async def api_status():
     """Status mesin ringkas (tanpa login, tanpa data karyawan) untuk Server Pusat."""
