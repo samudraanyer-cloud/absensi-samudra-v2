@@ -1305,7 +1305,7 @@ def _kerangka(judul: str, isi: str, *, refresh: int | None = None,
     mode = _mode()
     tautan = ""
     if nav:
-        tautan = ('<nav><a href="/setup/langkah/1">🧭 Wizard</a>'
+        tautan = ('<nav><a href="/setup/pengaturan">⚙️ Pengaturan</a>'
                   + '<a href="/setup/terpasang">📋 Ringkasan terpasang</a>'
                   + ('<a href="/dashboard">📊 Dashboard</a>' if mode == "panel" else "")
                   + '<a href="/setup/status">🩺 Status</a>'
@@ -1335,6 +1335,7 @@ def _flash(request: Request) -> str:
 
 
 def _stepper(aktif: int) -> str:
+    """Penanda bagian; bisa diklik supaya admin bebas pindah bagian."""
     label = ["Identitas", "Telegram", "Cabang", "Jam & Bonus", "Keamanan"]
     bagian = []
     for i, nama in enumerate(label, 1):
@@ -1344,9 +1345,22 @@ def _stepper(aktif: int) -> str:
         elif i < aktif:
             kelas += " lewat"
         isi_n = str(i) if i >= aktif else "✓"
-        bagian.append(f'<div class="{kelas}"><span class="n">{isi_n}</span>'
-                      f'<span class="lbl">{e(nama)}</span></div>')
+        bagian.append(f'<a class="{kelas}" href="/setup/langkah/{i}" '
+                      f'title="Buka pengaturan {e(nama)}">'
+                      f'<span class="n">{isi_n}</span>'
+                      f'<span class="lbl">{e(nama)}</span></a>')
     return '<div class="stepper">' + "".join(bagian) + "</div>"
+
+
+def _awal() -> str:
+    """Halaman pertama setelah masuk: hub pengaturan bila sudah terpasang."""
+    return "/setup/langkah/1" if _mode() == "pasang" else "/setup/pengaturan"
+
+
+def _eyebrow(nomor: int) -> str:
+    """Label kecil di atas judul: 'Langkah' saat memasang, 'Pengaturan' saat mengelola."""
+    kata = "Langkah" if _mode() == "pasang" else "Pengaturan"
+    return f'<p class="eyebrow">{kata} {nomor} dari 5</p>' 
 
 
 def _hlm_login(pesan: str = "") -> str:
@@ -1419,7 +1433,7 @@ def _form_step1(request: Request, d: dict[str, Any]) -> str:
     lama = _env_get("BOT_TOKEN")
     if lama and lama != "ISI_BOT_TOKEN_ANDA" and ":" in lama:
         bot_masked = f'<p class="petunjuk">Token tersimpan: ••••••{e(lama[-6:])} (tidak ditampilkan penuh)</p>'
-    isi = f"""<div class="kepala"><p class="eyebrow">Langkah 1 dari 5</p>
+    isi = f"""<div class="kepala">{_eyebrow(1)}
 <h1 class="judul">Identitas &amp; Alamat</h1>
 <p class="sub">Nama usaha untuk judul dashboard dan alamat yang dipakai HP karyawan.</p></div>
 {_stepper(1)}{_flash(request)}
@@ -1458,7 +1472,7 @@ def _form_step2(request: Request, d: dict[str, Any]) -> str:
     if lama and lama != "ISI_BOT_TOKEN_ANDA" and ":" in lama:
         tersimpan = (f'<p class="petunjuk">Token tersimpan: <b>••••••{e(lama[-6:])}</b> — '
                      f'biarkan kosong bila tidak diganti.</p>')
-    isi = f"""<div class="kepala"><p class="eyebrow">Langkah 2 dari 5</p>
+    isi = f"""<div class="kepala">{_eyebrow(2)}
 <h1 class="judul">Telegram</h1>
 <p class="sub">Token bot, admin utama, dan channel rekap. Uji dulu sebelum lanjut.</p></div>
 {_stepper(2)}{_flash(request)}
@@ -1522,7 +1536,7 @@ def _form_step3(request: Request, d: dict[str, Any]) -> str:
            f"{contoh_kode} {pusat}")
     baris = "".join(_baris_cabang(r, i) for i, r in enumerate(d.get("cabang") or [], 1))
     pilih = lambda v: "checked" if str(d.get("topologi")) == str(v) else ""  # noqa: E731
-    isi = f"""<div class="kepala"><p class="eyebrow">Langkah 3 dari 5</p>
+    isi = f"""<div class="kepala">{_eyebrow(3)}
 <h1 class="judul">Cabang &amp; Topologi</h1>
 <p class="sub">Tentukan di mana server ini dipasang dan bagaimana HP karyawan terhubung.</p></div>
 {_stepper(3)}{_flash(request)}
@@ -1607,7 +1621,7 @@ Lihat kunci publik pusat (untuk dipasang manual)</summary>
 
 def _form_step4(request: Request, d: dict[str, Any]) -> str:
     b = d["bonus"]
-    isi = f"""<div class="kepala"><p class="eyebrow">Langkah 4 dari 5</p>
+    isi = f"""<div class="kepala">{_eyebrow(4)}
 <h1 class="judul">Jam Kerja &amp; Bonus</h1>
 <p class="sub">Aturan cutoff, jendela absen, dan nominal bonus. Semua bisa diubah lagi
 kapan saja dari panel ini.</p></div>
@@ -1665,7 +1679,7 @@ def _form_step5(request: Request, d: dict[str, Any]) -> str:
     status_admin = ("Sandi saat ini tersimpan (tidak ditampilkan penuh)."
                     if lama_admin else "Belum ada sandi admin — isi sekarang.")
     b = d["bonus"]
-    isi = f"""<div class="kepala"><p class="eyebrow">Langkah 5 dari 5</p>
+    isi = f"""<div class="kepala">{_eyebrow(5)}
 <h1 class="judul">Keamanan &amp; Terapkan</h1>
 <p class="sub">Periksa ringkasan, lalu simpan konfigurasi dan jalankan layanan.</p></div>
 {_stepper(5)}{_flash(request)}
@@ -2060,11 +2074,11 @@ async def setup_awal(request: Request, kode: str | None = None):
         if not _kode_benar(kode):
             return HTMLResponse(_hlm_login("Kode pemasangan salah."), status_code=401)
         tok = _buat_sesi()
-        resp = RedirectResponse("/setup/langkah/1", status_code=303)
+        resp = RedirectResponse(_awal(), status_code=303)
         _cookie_set(resp, tok)
         return resp
     if _punya_akses(request):
-        return RedirectResponse("/setup/langkah/1", status_code=303)
+        return RedirectResponse(_awal(), status_code=303)
     return HTMLResponse(_hlm_login())
 
 
@@ -2079,14 +2093,14 @@ async def setup_masuk(request: Request):
         if not _kode_benar(kode):
             return HTMLResponse(_hlm_login("Kode pemasangan salah."), status_code=401)
         tok = _buat_sesi()
-        resp = RedirectResponse("/setup/langkah/1", status_code=303)
+        resp = RedirectResponse(_awal(), status_code=303)
         _cookie_set(resp, tok)
         return resp
     sandi = _ambil(form, "sandi")
     if not _sandi_benar(sandi):
         return HTMLResponse(_hlm_login("Sandi admin salah."), status_code=401)
     tok = _buat_sesi()
-    resp = RedirectResponse("/setup/langkah/1", status_code=303)
+    resp = RedirectResponse(_awal(), status_code=303)
     _cookie_set(resp, tok)
     return resp
 
@@ -2122,7 +2136,7 @@ async def setup_langkah(request: Request, nomor: int):
     if tolak:
         return tolak
     if nomor < 1 or nomor > 5:
-        return RedirectResponse("/setup/langkah/1", status_code=303)
+        return RedirectResponse(_awal(), status_code=303)
     d = _draft(request)
     halaman = {1: _form_step1, 2: _form_step2, 3: _form_step3,
                4: _form_step4, 5: _form_step5}[nomor]
@@ -2143,7 +2157,7 @@ async def setup_simpan_langkah(request: Request, nomor: int):
     if tolak:
         return tolak
     if nomor < 1 or nomor > 5:
-        return RedirectResponse("/setup/langkah/1", status_code=303)
+        return RedirectResponse(_awal(), status_code=303)
     d = _draft(request)
     form = await request.form()
     try:
@@ -2170,7 +2184,9 @@ async def setup_simpan_langkah(request: Request, nomor: int):
              5: "Keamanan tersimpan. Tekan Simpan & Jalankan untuk menerapkan."}[nomor]
     if nomor == 3 and d.get("nonaktif"):
         pesan += " Toko dinonaktifkan (tidak ada di daftar): " + ", ".join(d["nonaktif"]) + "." 
-    tujuan = nomor + 1 if nomor < 5 else 5
+    # Saat mengelola (sudah terpasang), jangan memaksa pindah ke bagian
+    # berikutnya — admin biasanya hanya mengubah satu pengaturan.
+    tujuan = nomor if _mode() != "pasang" else (nomor + 1 if nomor < 5 else 5)
     return RedirectResponse(
         f"/setup/langkah/{tujuan}?ok=" + urllib.parse.quote(pesan), status_code=303)
 
@@ -2578,6 +2594,90 @@ async def setup_terapkan(request: Request):
             "/setup/langkah/5?err=" + urllib.parse.quote(f"gagal menerapkan: {exc}"),
             status_code=303)
     return RedirectResponse("/setup/selesai", status_code=303)
+
+
+def _kartu_atur(n: int, ikon: str, judul: str, ringkas: str) -> str:
+    return (f'<section class="kartu"><div style="display:flex;gap:12px;align-items:flex-start">'
+            f'<div style="font-size:24px;line-height:1">{ikon}</div><div style="flex:1;min-width:0">'
+            f'<h3 style="margin:0 0 4px">{e(judul)}</h3>'
+            f'<div class="petunjuk" style="margin:0">{ringkas}</div></div></div>'
+            f'<div class="aksi" style="margin-top:12px">'
+            f'<a class="tombol mini utama" href="/setup/langkah/{n}">Ubah</a></div></section>')
+
+
+def _halaman_pengaturan(request: Request) -> HTMLResponse:
+    """Hub pengaturan: semua bagian bisa dibuka & diubah kapan saja."""
+    mode = _mode()
+    token = _env_get("BOT_TOKEN")
+    token_ada = bool(token and token != "ISI_BOT_TOKEN_ANDA" and ":" in token)
+    mask_token = sensor(token, 0, 4) if token_ada else "belum diisi"
+    admin = _env_get("ADMIN_TG_ID") or ""
+    channel = _env_get("CHANNEL_ID") or ""
+    sandi = _env_get("ADMIN_PASS") or _env_get("ADMIN_TOKEN") or ""
+    try:
+        shops = [x for x in db.list_shops(aktif_saja=False)
+                 if str(x.get("shop_code") or "").upper() != "TEMPAT_LAIN"]
+    except Exception:  # noqa: BLE001
+        shops = []
+    aktif = [x for x in shops if str(x.get("is_active") or "0") == "1"]
+    try:
+        b = db.get_bonus_rules() or {}
+    except Exception:  # noqa: BLE001
+        b = {}
+
+    def jam(k, d="—"):
+        v = str(b.get(k) or "")
+        return v[:5] if len(v) >= 5 else d
+
+    def rp(k):
+        try:
+            return f"Rp {int(b.get(k) or 0):,}".replace(",", ".")
+        except (TypeError, ValueError):
+            return "—"
+
+    isi = f"""<div class="kepala"><p class="eyebrow">Pusat pengaturan</p>
+<h1 class="judul">Pengaturan Aplikasi</h1>
+<p class="sub">Semua yang diisi saat pemasangan bisa dilihat dan diubah lagi di sini.
+Pilih bagian yang ingin diperiksa atau diperbaiki.</p></div>{_flash(request)}
+{_kartu_atur(1, "🏪", "Identitas &amp; alamat",
+  f"Nama usaha <b>{e(_env_get('NAMA_USAHA', '-'))}</b> · bot {e(_env_get('BOT_URL', '-'))}<br>"
+  f"Host/port {e(_env_get('HOST', '0.0.0.0'))}:{e(_env_get('PORT', '8000'))} · "
+  f"alamat absen {e(_env_get('LOCAL_API_BASE_URL', '-'))}")}
+{_kartu_atur(2, "🤖", "Telegram",
+  f"Token <b>{e(mask_token)}</b> · admin <b>{e(sensor(admin, 3, 3) if admin else 'belum diisi')}</b><br>"
+  f"Channel <b>{e(sensor(channel, 4, 3) if channel else 'belum diisi')}</b> · "
+  f"mode uji <b>{'AKTIF' if _env_get('TEST_MODE', '0') in ('1','true','yes','on') else 'nonaktif'}</b>")}
+{_kartu_atur(3, "🏬", "Toko &amp; cabang",
+  (f"{len(aktif)} cabang aktif dari {len(shops)} terdaftar"
+   + (" · " + ", ".join(e(str(x.get('shop_code'))) for x in aktif) if aktif else ""))
+  + "<br>Tambah cabang, atur IP LAN box dan IP Tailscale box.")}
+{_kartu_atur(4, "⏰", "Jam kerja &amp; bonus",
+  f"Cutoff Sen–Sab <b>{e(jam('cutoff_wd'))}</b> · Minggu <b>{e(jam('cutoff_sun'))}</b><br>"
+  f"Bonus datang awal {rp('early_bonus')} (Minggu {rp('early_bonus_sun')}) · "
+  f"juara 1/2/3 {rp('first_bonus')}/{rp('second_bonus')}/{rp('third_bonus')}")}
+{_kartu_atur(5, "🔐", "Keamanan &amp; terapkan",
+  f"Sandi dashboard <b>{'sudah diatur' if sandi else 'BELUM diatur'}</b> · "
+  f"token panel {'ada' if _env_get('PANEL_TOKEN') else 'memakai sandi dashboard'}<br>"
+  "Ganti sandi, lalu simpan. Restart layanan hanya perlu bila mengubah port/host.")}
+<section class="kartu"><h3 style="margin-top:0">Periksa cepat</h3>
+<p class="petunjuk">Lihat nilai yang sedang tersimpan (tersensor) atau uji layanan.</p>
+<div class="aksi"><a class="tombol mini" href="/setup/terpasang">📋 Ringkasan terpasang</a>
+<a class="tombol mini" href="/setup/status">🩺 Status layanan</a>
+<a class="tombol mini" href="/dashboard">📊 Dashboard</a></div></section>"""
+    return HTMLResponse(_kerangka("Pengaturan Aplikasi", isi))
+
+
+@router.get("/setup/pengaturan", response_class=HTMLResponse)
+async def setup_pengaturan(request: Request):
+    tolak = _tolak_akses(request)
+    if tolak:
+        return tolak
+    try:
+        return _halaman_pengaturan(request)
+    except Exception as exc:  # noqa: BLE001
+        return HTMLResponse(_kerangka(
+            "Pengaturan", f'<section class="kartu"><h1 class="judul">Gagal memuat</h1>'
+            f'<p class="sub">gagal: {e(exc)}</p></section>'), status_code=200)
 
 
 @router.get("/setup/terpasang", response_class=HTMLResponse)

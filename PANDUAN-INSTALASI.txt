@@ -399,6 +399,14 @@ absen.
 
 Bila uji SSH gagal, lihat Troubleshooting.
 
+Mengubah pengaturan setelah terpasang
+-------------------------------------
+
+Buka /setup dan masuk dengan sandi dashboard. Anda masuk ke halaman
+Pengaturan Aplikasi (5 kartu) yang menampilkan nilai tersimpan dan tombol
+Ubah. Penanda 1-5 bisa diklik untuk pindah bagian; menyimpan tidak memaksa
+lanjut ke bagian berikutnya.
+
 Troubleshooting
 ---------------
 

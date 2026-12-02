@@ -247,3 +247,18 @@ lewat bot Telegram:
 Wizard (/setup) bisa dibuka dari dashboard lewat tombol "Wizard" di menu atas
 atau pintu cepat "Wizard Pemasangan".
 
+Wizard juga menjadi pusat pengaturan
+------------------------------------
+
+Setelah aplikasi terpasang, buka /setup dan masuk dengan sandi dashboard. Anda
+langsung masuk ke halaman "Pengaturan Aplikasi" berisi 5 kartu: Identitas &
+alamat, Telegram, Toko & cabang, Jam kerja & bonus, Keamanan & terapkan.
+Tiap kartu menampilkan nilai yang sedang tersimpan (token dan ID disensor),
+dan tombol "Ubah" membuka bagian itu.
+
+- Penanda 1-5 di atas halaman bisa diklik, jadi bebas pindah bagian.
+- Menyimpan tidak memaksa pindah ke bagian berikutnya.
+- Restart layanan hanya perlu bila mengubah port/host.
+- Kartu "Periksa cepat" menautkan Ringkasan terpasang, Status layanan, dan
+  Dashboard.
+
