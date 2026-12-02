@@ -66,7 +66,7 @@ Buka 🛡️ Panel Admin. Menu yang tersedia:
 - 📈 Laporan / 🏆 Peringkat: Rekap gaji, bonus, kasbon, absen, libur, lembur;
   peringkat terpagi.
 - 🔗 Link Absen: Kelola toko/cabang, kode toko, alamat absen, dan CIDR WiFi.
-- 🖥️ Sistem (menu utama admin): ringkasan semua box (CPU, suhu, koneksi),
+- 🖥️ Sistem (di dalam Panel Admin): ringkasan semua box (CPU, suhu, koneksi),
   Server Pusat, Server Cabang, Konektivitas, Backup & DB, Pengaturan Alert,
   dan Refresh. Admin juga bisa pindah ke Menu Absensi dari situ.
 
