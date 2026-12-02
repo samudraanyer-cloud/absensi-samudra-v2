@@ -424,17 +424,27 @@ def dashboard_ringkasan(request: Request) -> HTMLResponse:
         hadir = c.execute("SELECT COUNT(*) n FROM attendances WHERE work_date=?", (hari,)).fetchone()["n"]
         karyawan = c.execute("SELECT COUNT(*) n FROM employees WHERE is_active=1").fetchone()["n"]
         bonus = c.execute("SELECT COALESCE(SUM(bonus_balance),0) s FROM employees").fetchone()["s"]
-        pending = c.execute(
-            "SELECT COUNT(*) n FROM payrolls WHERE accept_status IN ('pending','draft')"
+        n_pending = c.execute(
+            "SELECT COUNT(*) n FROM payrolls WHERE accept_status='pending'"
+        ).fetchone()["n"]
+        n_draft = c.execute(
+            "SELECT COUNT(*) n FROM payrolls WHERE accept_status='draft'"
         ).fetchone()["n"]
         absen = c.execute(
             """SELECT a.check_in_time, a.mac_address_used, e.full_name FROM attendances a
                JOIN employees e ON e.emp_id=a.emp_id WHERE a.work_date=?
                ORDER BY a.check_in_time""", (hari,)).fetchall()
-        antre = c.execute(
-            """SELECT e.full_name, p.total_bonus, p.accept_status, p.period_label
+        tunggu = c.execute(
+            """SELECT e.full_name, p.total_bonus, p.period_label, p.paid_at
                FROM payrolls p JOIN employees e ON e.emp_id=p.emp_id
-               WHERE p.accept_status IN ('pending','draft')"""
+               WHERE p.accept_status='pending'
+               ORDER BY p.paid_at DESC, p.id DESC LIMIT 10"""
+        ).fetchall()
+        draf = c.execute(
+            """SELECT e.full_name, p.total_bonus, p.period_label, p.paid_at
+               FROM payrolls p JOIN employees e ON e.emp_id=p.emp_id
+               WHERE p.accept_status='draft'
+               ORDER BY p.paid_at DESC, p.id DESC LIMIT 10"""
         ).fetchall()
         daftar_emp = c.execute(
             "SELECT emp_id, full_name FROM employees "
@@ -479,11 +489,23 @@ def dashboard_ringkasan(request: Request) -> HTMLResponse:
         for r in absen
     ) or "<tr><td colspan='3' class='empty'>Belum ada absen hari ini</td></tr>"
 
-    baris_gaji = "".join(
+    baris_tunggu = "".join(
         f"<tr><td><div class='cell-name'>{html.escape(r['full_name'])}</div></td>"
         f"<td class='num strong'>{_rp(r['total_bonus'])}</td>"
-        f"<td><span class='pill wait'>Menunggu</span></td></tr>" for r in antre) \
-        or "<tr><td colspan='3' class='empty'>Tidak ada gaji menunggu</td></tr>"
+        f"<td><span class='mono'>{html.escape(r['period_label'] or '—')}</span></td>"
+        f"<td><span class='pill wait'>Menunggu diterima</span></td>"
+        f"<td class='nowrap muted'>{html.escape(str(r['paid_at'] or '—'))}</td></tr>"
+        for r in tunggu) \
+        or "<tr><td colspan='5' class='empty'>tidak ada</td></tr>"
+    baris_draf = "".join(
+        f"<tr><td><div class='cell-name'>{html.escape(r['full_name'])}</div></td>"
+        f"<td class='num strong'>{_rp(r['total_bonus'])}</td>"
+        f"<td><span class='mono'>{html.escape(r['period_label'] or '—')}</span></td>"
+        f"<td><span class='pill neutral'>Draf</span> "
+        f"<span class='muted'>belum diserahkan</span></td>"
+        f"<td class='nowrap muted'>{html.escape(str(r['paid_at'] or '—'))}</td></tr>"
+        for r in draf) \
+        or "<tr><td colspan='5' class='empty'>tidak ada</td></tr>"
 
     isi = f"""
     <div class="page-head">
@@ -515,9 +537,9 @@ def dashboard_ringkasan(request: Request) -> HTMLResponse:
       </div>
       <div class="kpi amber">
         <div class="kpi-top"><span class="kpi-icon">🧾</span>
-        <span class="kpi-label">Gaji menunggu persetujuan</span></div>
-        <b class="kpi-value">{pending}</b>
-        <span class="kpi-note">perlu ditinjau admin</span>
+        <span class="kpi-label">Slip belum selesai</span></div>
+        <b class="kpi-value">{n_pending + n_draft}</b>
+        <span class="kpi-note">{n_pending} menunggu diterima · {n_draft} draf</span>
       </div>
       <div class="kpi rose">
         <div class="kpi-top"><span class="kpi-icon">💸</span>
@@ -548,10 +570,19 @@ def dashboard_ringkasan(request: Request) -> HTMLResponse:
       <thead><tr><th>Nama</th><th>Masuk</th><th>Verifikasi</th></tr></thead>
       <tbody>{baris}</tbody>
     </table></div>
-    <h2>Gaji menunggu persetujuan</h2>
+    <h2>Menunggu diterima karyawan
+      <span class="count-badge">{n_pending}</span></h2>
     <div class="table-wrap"><table>
-      <thead><tr><th>Nama</th><th>Bonus</th><th>Status</th></tr></thead>
-      <tbody>{baris_gaji}</tbody>
+      <thead><tr><th>Nama</th><th>Bonus</th><th>Periode</th>
+        <th>Status</th><th>Sejak</th></tr></thead>
+      <tbody>{baris_tunggu}</tbody>
+    </table></div>
+    <h2>Slip draf (belum diserahkan)
+      <span class="count-badge">{n_draft}</span></h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Nama</th><th>Bonus</th><th>Periode</th>
+        <th>Status</th><th>Dibuat</th></tr></thead>
+      <tbody>{baris_draf}</tbody>
     </table></div>
     """
     return HTMLResponse(_layout("Ringkasan", isi))
@@ -669,19 +700,73 @@ def _status_slip(emp_id: str, periode: str) -> tuple[str, str]:
     return "pill neutral", "Belum diterima (belum ada slip)"
 
 
-def _angka_slip(emp: dict) -> dict:
+def _rincian_bonus_slip(emp_id: str, total_bonus: int,
+                        payroll: Optional[dict] = None) -> Optional[dict]:
+    """Pecahan bonus OnTime/GerCep untuk slip.
+
+    Disamakan dengan bot.cb_slip_cetak: slip yang sudah ada dibaca lewat
+    `db.rincian_bonus_slip(payroll)` (termasuk catatan reset bonus), sedangkan
+    slip yang belum ada memakai `db.rincian_bonus_berjalan(emp_id)` seperti
+    jalur estimasi bot. Bila tidak ada komponen bonus, kembalikan None supaya
+    `slip_pdf.buat_slip` hanya menampilkan total — sama seperti bot.
+    """
+    total = int(total_bonus or 0)
+    if total <= 0:
+        return None
+    try:
+        if payroll:
+            hasil = db.rincian_bonus_slip(payroll)
+        else:
+            hasil = db.rincian_bonus_berjalan(emp_id)
+    except Exception:  # noqa: BLE001 - jangan gagalkan cetak slip
+        hasil = {"ontime": 0, "gercep": 0, "total": total}
+    ontime = int(hasil.get("ontime") or 0)
+    gercep = int(hasil.get("gercep") or 0)
+    if ontime <= 0 and gercep <= 0:
+        # Tidak ada komponen yang bisa dirinci: biarkan PDF menampilkan total.
+        return None
+    sisa = total - ontime - gercep
+    if sisa > 0:            # bonus manual/lain-lain, sama seperti database
+        ontime += sisa
+    elif sisa < 0:
+        # Ledger bisa bertambah setelah slip dibuat sehingga pecahan > total.
+        # Total pada slip adalah angka yang dibayar: kurangi pecahan agar
+        # OnTime + GerCep SELALU sama dengan total (tidak ada angka yang
+        # saling bertentangan saat dicetak).
+        kurang = -sisa
+        potong = min(kurang, gercep)
+        gercep -= potong
+        kurang -= potong
+        if kurang:
+            ontime = max(0, ontime - kurang)
+    return {"ontime": ontime, "gercep": gercep, "total": total}
+
+
+def _angka_slip(emp: dict, periode: Optional[str] = None) -> dict:
     """Hitung angka slip dengan urutan yang sama seperti bot._angka_gaji.
 
-    Sumber: bot.py `_angka_gaji` — gaji pokok + saldo bonus + saldo lembur
-    − total kasbon aktif. Tidak ada komponen tambahan di halaman ini.
+    Disamakan dengan bot._angka_gaji — gaji pokok + saldo bonus + saldo lembur
+    − total kasbon aktif. Bila slip periode itu sudah ada, angka dibaca dari
+    payroll seperti bot.cb_slip_cetak supaya PDF web dan PDF bot identik.
     """
     emp_id = emp["emp_id"]
-    gaji = int(emp.get("base_salary") or 0)
-    bonus = int(emp.get("bonus_balance") or 0)
-    kasbon = int(db.total_kasbon_aktif(emp_id) or 0)
-    lembur = int(db.saldo_lembur_emp(emp_id) or 0)
+    payroll = None
+    if periode:
+        payroll = (db.slip_lunas(emp_id, periode)
+                   or db.slip_aktif(emp_id, periode))
+    if payroll:
+        gaji = int(payroll.get("base_salary") or 0)
+        bonus = int(payroll.get("total_bonus") or 0)
+        kasbon = int(payroll.get("total_kasbon") or 0)
+        lembur = int(payroll.get("total_lembur") or 0)
+    else:
+        gaji = int(emp.get("base_salary") or 0)
+        bonus = int(emp.get("bonus_balance") or 0)
+        kasbon = int(db.total_kasbon_aktif(emp_id) or 0)
+        lembur = int(db.saldo_lembur_emp(emp_id) or 0)
     return {"gaji": gaji, "bonus": bonus, "kasbon": kasbon, "lembur": lembur,
-            "bersih": gaji + bonus + lembur - kasbon}
+            "bersih": gaji + bonus + lembur - kasbon,
+            "rincian_bonus": _rincian_bonus_slip(emp_id, bonus, payroll)}
 
 
 def _opsi_karyawan(employees: list[dict], terpilih: str) -> str:
@@ -726,8 +811,16 @@ def dashboard_slip(request: Request) -> HTMLResponse:
 
     pratinjau = ""
     if emp and _periode_sah(periode):
-        ang = _angka_slip(emp)
+        ang = _angka_slip(emp, periode)
         kelas_status, teks_status = _status_slip(emp["emp_id"], periode)
+        baris_bonus = ""
+        rincian = ang.get("rincian_bonus")
+        if rincian:
+            baris_bonus = (
+                f"<tr><td class='muted'>· Bonus OnTime (datang pagi)</td>"
+                f"<td class='num muted'>+{_rp(rincian.get('ontime'))}</td></tr>"
+                f"<tr><td class='muted'>· Bonus GerCep (absen terpagi)</td>"
+                f"<td class='num muted'>+{_rp(rincian.get('gercep'))}</td></tr>")
         nilai_tersembunyi = (
             f'<input type="hidden" name="emp" value="{html.escape(emp["emp_id"])}">'
             f'<input type="hidden" name="periode" value="{html.escape(periode)}">'
@@ -753,15 +846,16 @@ def dashboard_slip(request: Request) -> HTMLResponse:
         <tbody>
           <tr><td>Gaji pokok</td><td class="num">{_rp(ang['gaji'])}</td></tr>
           <tr><td>Bonus (saldo)</td><td class="num">+{_rp(ang['bonus'])}</td></tr>
+          {baris_bonus}
           <tr><td>Kasbon dipotong</td><td class="num">-{_rp(ang['kasbon'])}</td></tr>
           <tr><td>Lembur</td><td class="num">+{_rp(ang['lembur'])}</td></tr>
           <tr><td class="strong">Gaji bersih</td>
             <td class="num strong">{_rp(ang['bersih'])}</td></tr>
         </tbody>
       </table></div>
-      <div class="hint">Angka dihitung saat ini dengan urutan yang sama seperti
-        perhitungan bot. Mencetak ulang tidak mengubah saldo, kasbon, atau status
-        slip apa pun.</div>
+      <div class="hint">Angka mengikuti slip periode ini bila sudah dibuat; slip
+        baru dihitung saat ini dengan urutan yang sama seperti perhitungan bot.
+        Mencetak ulang tidak mengubah saldo, kasbon, atau status slip apa pun.</div>
       <div class="form-inline" style="margin-top:14px">
         <form method="post" action="{_U('/dashboard/slip/pdf')}" class="form-inline">
           {nilai_tersembunyi}
@@ -843,12 +937,13 @@ def _buat_pdf_slip(emp: dict, ang: dict, periode: str, fmt: str,
         "d = json.loads(sys.stdin.read())\n"
         "print(slip_pdf.buat_slip(d['emp'], d['gaji'], d['bonus'], d['kasbon'],\n"
         "                         d['bersih'], d['periode'], d['fmt'], d['catatan'],\n"
-        "                         d['lembur']))\n"
+        "                         d['lembur'], d.get('rincian_bonus')))\n"
     )
     data = {"emp": emp, "gaji": ang["gaji"], "bonus": ang["bonus"],
             "kasbon": ang["kasbon"], "bersih": ang["bersih"],
             "periode": periode, "fmt": fmt, "catatan": catatan,
-            "lembur": ang["lembur"]}
+            "lembur": ang["lembur"],
+            "rincian_bonus": ang.get("rincian_bonus") or None}
     env = os.environ.copy()
     env["PYTHONPATH"] = app_dir + (
         os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
@@ -868,7 +963,8 @@ def _buat_pdf_slip(emp: dict, ang: dict, periode: str, fmt: str,
     import slip_pdf
     return slip_pdf.buat_slip(
         emp, ang["gaji"], ang["bonus"], ang["kasbon"], ang["bersih"],
-        periode, fmt, catatan, ang["lembur"])
+        periode, fmt, catatan, ang["lembur"],
+        ang.get("rincian_bonus") or None)
 
 
 def dashboard_slip_pdf(request: Request, emp: str = "", periode: str = "",
@@ -893,7 +989,7 @@ def dashboard_slip_pdf(request: Request, emp: str = "", periode: str = "",
                                 status_code=303)
 
     fmt = "envelope" if (lembar or "").lower() in ("envelope", "amplop") else "pdf"
-    ang = _angka_slip(emp_row)
+    ang = _angka_slip(emp_row, periode)
     catatan = (catatan or "").strip()[:200]
 
     try:
