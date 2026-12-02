@@ -44,6 +44,22 @@ LINK_BONUS = f"{BOT_URL}?start=bonus"
 router = Router()
 
 
+# Layar "Sistem" versi lama (hardware/software/status/backup/restart) sudah
+# digantikan menu Monitoring. Handler ini didaftarkan LEBIH DULU supaya tombol
+# lama di pesan yang masih tersimpan langsung membuka menu baru, bukan layar
+# duplikat. Tidak menyentuh sys:cabang (kelola toko/bridge) dan sys:panduan:*.
+sys_lama = {"sys:hardware", "sys:software", "sys:status_server", "sys:pusat",
+            "sys:refresh", "sys:backup", "sys:backup_riwayat", "sys:restart"}
+
+
+@router.callback_query(F.data.in_(sys_lama))
+async def cb_sys_lama_ke_monitoring(cb: CallbackQuery, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(cb):
+        return
+    await state.clear()
+    await _render(cb, _mon_ringkasan(), _kb_mon_utama())
+
+
 async def _noop_answer(*_args, **_kwargs) -> None:
     return None
 
@@ -378,12 +394,6 @@ async def show_home(target: Message | CallbackQuery, state: FSMContext) -> None:
         )
         text = teks_sambutan()
         await _render(target, text, kb)
-        return
-
-    if emp.get("role") == "admin":
-        # Admin langsung melihat ringkasan monitoring server + tombol 2 kolom.
-        await state.clear()
-        await _render(target, _mon_ringkasan(), _kb_mon_utama())
         return
 
     text = (
@@ -1977,10 +1987,11 @@ def _teks_sistem() -> str:
 
 @router.callback_query(F.data == "admin:sistem")
 async def cb_admin_sistem(cb: CallbackQuery, state: FSMContext) -> None:
+    """Panel Admin -> Sistem: monitoring pusat/cabang, konektivitas, backup."""
     if not await _get_admin_or_notify(cb):
         return
     await state.clear()
-    await _render(cb, _teks_sistem(), _kb_sistem())
+    await _render(cb, _mon_ringkasan(), _kb_mon_utama())
 
 
 # ---------------- ABSENSI PUSAT (box toko pusat + box toko cabang) ----------------
