@@ -37,8 +37,22 @@ info()    { echo "  ${KUNING}•${NOL} $*"; }
 if [ "$(id -u)" -ne 0 ]; then
   echo "${MERAH}Jalankan sebagai root: sudo bash $0 KODE_TOKO${NOL}"; exit 1
 fi
+# Kode cabang otomatis: tanya server pusat berdasarkan IP box ini.
 if [ -z "$KODE" ]; then
-  echo "${MERAH}Kode toko belum diisi. Contoh: bash $0 TOKO3${NOL}"; exit 1
+  IPS="$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | paste -sd, -)"
+  info "Kode toko tidak diberikan — menanyakan ke pusat (IP: ${IPS:-tidak terbaca})…"
+  JAWAB="$(curl -fsS --max-time 12 "http://$PUSAT:$PORT/setup/kode-cabang?ip=$IPS" 2>/dev/null)"
+  KODE="$(printf '%s' "$JAWAB" | sed -n 's/.*"kode": *"\([A-Z0-9_-]*\)".*/\1/p')"
+  if [ -z "$KODE" ]; then
+    echo "${MERAH}Kode cabang tidak bisa ditentukan otomatis.${NOL}"
+    echo "  Jawaban pusat: ${JAWAB:-tidak ada jawaban}"
+    echo
+    echo "  Tambahkan box ini di wizard pusat (Langkah 3 -> + Tambah cabang),"
+    echo "  isi IP LAN box dan IP Tailscale box, lalu jalankan ulang skrip."
+    echo "  Atau sebutkan kodenya: bash $0 TOKO3 $PUSAT"
+    exit 1
+  fi
+  ok "Terdeteksi sebagai cabang: ${TEBAL}$KODE${NOL}"
 fi
 KODE="$(echo "$KODE" | tr '[:lower:]' '[:upper:]')"
 case "$KODE" in

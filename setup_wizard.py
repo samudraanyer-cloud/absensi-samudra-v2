@@ -1599,9 +1599,9 @@ def _form_step3(request: Request, d: dict[str, Any]) -> str:
     _, pubkey = kunci_pantau()
     cmd_pantau = (f"curl -fsSL http://{pusat}:{port}/setup/skrip-pantau "
                   f"-o pantau.sh && bash pantau.sh")
+    # Tanpa argumen kode: skrip menanyakan sendiri ke pusat berdasarkan IP box.
     cmd = (f"curl -fsSL http://{pusat}:{port}/setup/skrip-cabang "
-           f"-o pemasangan-cabang.sh && bash pemasangan-cabang.sh "
-           f"<KODE_CABANG> {pusat}")
+           f"-o pemasangan-cabang.sh && bash pemasangan-cabang.sh")
     pusat_kode = _kode_pusat(d.get("cabang") or [])
     baris = "".join(_baris_cabang(r, i, pusat_kode)
                     for i, r in enumerate(d.get("cabang") or [], 1))
@@ -2613,6 +2613,45 @@ async def setup_uji_ssh(request: Request):
                   f"disk {(disk.get('persen') or 0):.0f}%"),
         "data": d,
     })
+
+
+@router.get("/setup/kode-cabang")
+async def setup_kode_cabang(request: Request, ip: str = ""):
+    """Tentukan kode cabang dari IP box (dipakai skrip pemasangan otomatis).
+
+    Tanpa sesi: box cabang baru memanggil ini sebelum punya login. Tidak
+    membocorkan data karyawan — hanya kode & nama toko yang cocok.
+    """
+    kandidat: list[str] = []
+    for bagian in re.split(r"[,\s]+", (ip or "").strip()):
+        if bagian:
+            kandidat.append(bagian)
+    klien = _ip_klien(request)
+    if klien and klien not in kandidat:
+        kandidat.append(klien)
+    try:
+        shops = db.list_shops(aktif_saja=True)
+    except Exception:  # noqa: BLE001
+        shops = []
+    for alamat in kandidat:
+        for t in shops:
+            kode = str(t.get("shop_code") or "").upper()
+            if kode in ("", "TEMPAT_LAIN"):
+                continue
+            try:
+                if db.ip_di_lokasi(alamat, t):
+                    return JSONResponse({"ok": True, "kode": kode,
+                                         "nama": t.get("shop_name") or kode,
+                                         "ip": alamat})
+            except Exception:  # noqa: BLE001
+                continue
+    return JSONResponse(
+        {"ok": False,
+         "pesan": ("Box ini belum terdaftar sebagai cabang. Tambahkan dulu di "
+                   "wizard pusat: Langkah 3 -> + Tambah cabang (isi IP LAN box "
+                   "dan IP Tailscale box), lalu jalankan ulang skrip."),
+         "ip": ", ".join(kandidat)},
+        status_code=200)
 
 
 @router.get("/setup/skrip-cabang")
