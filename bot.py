@@ -108,6 +108,9 @@ class AdminStates(StatesGroup):
     # Peringkat: rentang custom GerCep (ketik tgl-bulan-tahun)
     rank_rentang_mulai = State()
     rank_rentang_selesai = State()
+    # Peringkat: rentang custom bonus (ketik tgl-bulan-tahun)
+    rank_bonus_rentang_mulai = State()
+    rank_bonus_rentang_selesai = State()
 
 
 def fmt_rp(val: int | float | None) -> str:
@@ -5857,11 +5860,36 @@ def bonus_per_bulan(bulan: str) -> list:
         return [dict(r) for r in rows]
 
 
+def bonus_per_jenis_rentang(mulai: str, selesai: str) -> dict:
+    """Total bonus diperoleh tiap karyawan dalam rentang tanggal, per jenis.
+
+    Hanya entri positif (bonus yang benar-benar diperoleh); reset gajian dan
+    penyesuaian negatif tidak dihitung. Pola sama dengan `bonus_per_bulan`,
+    dipisah OnTime & GerCep lewat `JENIS_BONUS`.
+    """
+    hasil = {"ontime": [], "gercep": []}
+    with db.get_conn() as conn:
+        for kunci, entry in JENIS_BONUS.items():
+            rows = conn.execute(
+                """SELECT e.emp_id, e.full_name, COALESCE(SUM(b.amount),0) AS metric
+                   FROM bonus_ledger b
+                   JOIN employees e ON e.emp_id = b.emp_id
+                   WHERE b.entry_type = ? AND b.amount > 0
+                     AND b.entry_type <> 'payroll_reset'
+                     AND substr(b.ref_date,1,10) BETWEEN ? AND ?
+                   GROUP BY e.emp_id, e.full_name
+                   HAVING metric > 0
+                   ORDER BY metric DESC, e.full_name ASC""",
+                (entry, mulai, selesai)).fetchall()
+            hasil[kunci] = [dict(r) for r in rows]
+    return hasil
+
+
 def _teks_rank_bonus_statis(bulan: str) -> str:
     d = bonus_per_jenis(bulan)
     tot = {k: sum(r["metric"] for r in d[k]) for k in ("ontime", "gercep")}
     return "\n".join([
-        f"<b>🎁 Bonus Terbanyak · {_label_bulan_rank(bulan)}</b>",
+        f"<b>🎁 Bonus Bulanan · {_label_bulan_rank(bulan)}</b>",
         GARIS,
         f"<b>1️⃣ {LABEL_BONUS['ontime']}</b> — total "
         f"{fmt_rp(tot['ontime']).lstrip('+')}",
@@ -5889,8 +5917,9 @@ def _kb_rank_bonus_statis(bulan: str) -> InlineKeyboardMarkup:
     ]
     return InlineKeyboardMarkup(inline_keyboard=[
         tombol,
-        [InlineKeyboardButton(text="↩️ Bonus Dinamis", callback_data="rank:bonus")],
+        [InlineKeyboardButton(text="⬅️ Bonus Berjalan", callback_data="rank:bonus")],
         [InlineKeyboardButton(text="⬅️ Peringkat", callback_data="admin:ranking")],
+        [InlineKeyboardButton(text="🏠 Menu Utama", callback_data="back:home")],
     ])
 
 
@@ -5906,6 +5935,184 @@ async def cb_rank_bonus_bulan(cb: CallbackQuery) -> None:
     s = _sesi_rank(cb)
     s["bulan"] = nilai
     await _render(cb, _teks_rank_bonus_statis(nilai), _kb_rank_bonus_statis(nilai))
+
+
+# ---------------- PERINGKAT BONUS: menu, berjalan, rentang ----------------
+
+def _teks_rank_bonus_menu() -> str:
+    return "\n".join([
+        "<b>🎁 Bonus Berjalan</b>",
+        GARIS,
+        "Pilih cara melihat peringkat bonus karyawan.",
+    ])
+
+
+def _kb_rank_bonus_menu() -> InlineKeyboardMarkup:
+    bulan = db.now_wib().strftime("%Y-%m")
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🏅 Ranking Bonus Berjalan",
+                              callback_data="rank:bnow")],
+        [InlineKeyboardButton(text="📅 Ranking Bonus Bulanan",
+                              callback_data=f"rank:bm:{bulan}")],
+        [InlineKeyboardButton(text="📊 Rentang", callback_data="rank:brg")],
+        [
+            InlineKeyboardButton(text="⬅️ Kembali", callback_data="admin:ranking"),
+            InlineKeyboardButton(text="🏠 Menu Utama", callback_data="back:home"),
+        ],
+    ])
+
+
+@router.callback_query(F.data == "rank:bonus")
+async def cb_rank_bonus_menu(cb: CallbackQuery) -> None:
+    emp = await _get_emp_or_notify(cb)
+    if not emp:
+        return
+    await _render(cb, _teks_rank_bonus_menu(), _kb_rank_bonus_menu())
+
+
+def _teks_rank_bonus_berjalan() -> str:
+    d = bonus_berjalan_per_jenis()
+    return "\n".join([
+        "<b>🏅 Ranking Bonus Berjalan</b>",
+        GARIS,
+        f"<b>1️⃣ {LABEL_BONUS['ontime']}</b>", _tabel_bonus(d["ontime"]),
+        "",
+        f"<b>2️⃣ {LABEL_BONUS['gercep']}</b>", _tabel_bonus(d["gercep"]),
+        "",
+        "<i>Saldo bonus berjalan — berkurang saat gajian diambil.</i>",
+    ])
+
+
+def _kb_rank_bonus_berjalan() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="⬅️ Bonus Berjalan", callback_data="rank:bonus"),
+            InlineKeyboardButton(text="🏠 Menu Utama", callback_data="back:home"),
+        ],
+    ])
+
+
+@router.callback_query(F.data == "rank:bnow")
+async def cb_rank_bonus_berjalan(cb: CallbackQuery) -> None:
+    emp = await _get_emp_or_notify(cb)
+    if not emp:
+        return
+    await _render(cb, _teks_rank_bonus_berjalan(), _kb_rank_bonus_berjalan())
+
+
+def _teks_rank_bonus_rentang(mulai: str, selesai: str) -> str:
+    d = bonus_per_jenis_rentang(mulai, selesai)
+    return "\n".join([
+        "<b>🏅 Ranking Bonus · Rentang Custom</b>",
+        GARIS,
+        f"<code>{_label_tgl(mulai)}</code> s/d <code>{_label_tgl(selesai)}</code>",
+        "",
+        f"<b>1️⃣ {LABEL_BONUS['ontime']}</b>", _tabel_bonus(d["ontime"]),
+        "",
+        f"<b>2️⃣ {LABEL_BONUS['gercep']}</b>", _tabel_bonus(d["gercep"]),
+    ])
+
+
+def _kb_rank_bonus_rentang() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔄 Ubah Rentang", callback_data="rank:brg")],
+        [
+            InlineKeyboardButton(text="⬅️ Bonus Berjalan", callback_data="rank:bonus"),
+            InlineKeyboardButton(text="🏠 Menu Utama", callback_data="back:home"),
+        ],
+    ])
+
+
+def _teks_minta_rank_bonus_mulai() -> str:
+    return (
+        f"<b>📊 Rentang Bonus</b>\n"
+        f"{GARIS}\n"
+        "Ketik <b>tanggal mulai</b> dengan format <b>8 digit</b>\n"
+        "<code>ttblththth</code> — tgl(2) bulan(2) tahun(4)\n"
+        "Contoh 1 Oktober 2026: <code>01102026</code>"
+    )
+
+
+def _teks_minta_rank_bonus_selesai(mulai: str) -> str:
+    return (
+        f"Mulai: <code>{_label_tgl(mulai)}</code>\n"
+        "Sekarang ketik <b>tanggal akhir</b> (8 digit):\n"
+        "<code>ttblththth</code> — contoh <code>10102026</code>"
+    )
+
+
+@router.callback_query(F.data == "rank:brg")
+async def cb_rank_bonus_rentang(cb: CallbackQuery, state: FSMContext) -> None:
+    emp = await _get_emp_or_notify(cb)
+    if not emp:
+        return
+    await state.clear()
+    await state.set_state(AdminStates.rank_bonus_rentang_mulai)
+    await _render(cb, _teks_minta_rank_bonus_mulai(), kb_input("admin:ranking"))
+
+
+@router.message(AdminStates.rank_bonus_rentang_mulai)
+async def st_rank_bonus_rentang_mulai(msg: Message, state: FSMContext) -> None:
+    emp = await _get_emp_or_notify(msg)
+    if not emp:
+        return
+    tgl = _parse_tgl_ketik(msg.text or "")
+    if not tgl:
+        await msg.answer(
+            "Format tanggal salah. Ketik 8 digit, contoh "
+            "<code>01102026</code> (1 Oktober 2026).",
+            parse_mode="HTML", reply_markup=kb_input("admin:ranking"))
+        return
+    await state.update_data(bonus_mulai=tgl)
+    await state.set_state(AdminStates.rank_bonus_rentang_selesai)
+    await msg.answer(_teks_minta_rank_bonus_selesai(tgl), parse_mode="HTML",
+                     reply_markup=kb_input("admin:ranking"))
+
+
+@router.message(AdminStates.rank_bonus_rentang_selesai)
+async def st_rank_bonus_rentang_selesai(msg: Message, state: FSMContext) -> None:
+    emp = await _get_emp_or_notify(msg)
+    if not emp:
+        return
+    tgl = _parse_tgl_ketik(msg.text or "")
+    if not tgl:
+        await msg.answer(
+            "Format tanggal salah. Ketik 8 digit, contoh "
+            "<code>10102026</code> (10 Oktober 2026).",
+            parse_mode="HTML", reply_markup=kb_input("admin:ranking"))
+        return
+    data = await state.get_data()
+    mulai = data.get("bonus_mulai")
+    if not mulai:
+        await state.set_state(AdminStates.rank_bonus_rentang_mulai)
+        await msg.answer(_teks_minta_rank_bonus_mulai(), parse_mode="HTML",
+                         reply_markup=kb_input("admin:ranking"))
+        return
+    if mulai > tgl:
+        await msg.answer(
+            f"Tanggal akhir tidak boleh sebelum tanggal mulai "
+            f"(<code>{_label_tgl(mulai)}</code>). Ketik ulang tanggal akhir:",
+            parse_mode="HTML", reply_markup=kb_input("admin:ranking"))
+        return
+    hari_ini = db.now_wib().strftime("%Y-%m-%d")
+    if tgl > hari_ini:
+        await msg.answer(
+            f"Tanggal akhir tidak boleh melewati hari ini "
+            f"(<code>{_label_tgl(hari_ini)}</code>). Ketik ulang tanggal akhir:",
+            parse_mode="HTML", reply_markup=kb_input("admin:ranking"))
+        return
+    a = datetime.strptime(mulai, "%Y-%m-%d").date()
+    b = datetime.strptime(tgl, "%Y-%m-%d").date()
+    if (b - a).days + 1 > 366:
+        await msg.answer(
+            "Rentang terlalu panjang (maksimal 366 hari). "
+            "Ketik ulang tanggal akhir:",
+            reply_markup=kb_input("admin:ranking"))
+        return
+    await state.clear()
+    await msg.answer(
+        _teks_rank_bonus_rentang(mulai, tgl),
+        parse_mode="HTML", reply_markup=_kb_rank_bonus_rentang())
 
 
 PERIODE_RANK: list[tuple[str, str, str]] = [
@@ -6328,17 +6535,7 @@ async def cb_rank_show(cb: CallbackQuery) -> None:
         return
 
     if jenis == "bonus":
-        d = bonus_berjalan_per_jenis()
-        lines = ["<b>🏆 Bonus Terbanyak (dinamis)</b>", GARIS,
-                 f"<b>1️⃣ {LABEL_BONUS['ontime']}</b>", _tabel_bonus(d["ontime"]),
-                 "", f"<b>2️⃣ {LABEL_BONUS['gercep']}</b>", _tabel_bonus(d["gercep"]),
-                 "", "<i>Saldo bonus berjalan — berkurang saat gajian diambil.</i>"]
-        bulan = _bulan_rank(cb)
-        await _render(cb, "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=f"📅 Per Bulan ({_label_bulan_rank(bulan)})",
-                                  callback_data=f"rank:bm:{bulan}")],
-            [InlineKeyboardButton(text="⬅️ Peringkat", callback_data="admin:ranking")],
-        ]))
+        await _render(cb, _teks_rank_bonus_menu(), _kb_rank_bonus_menu())
         return
 
 
