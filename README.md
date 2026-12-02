@@ -44,7 +44,7 @@ wizard 5 langkah. Panduan lengkap:
 - `.env` berisi token dan sandi; pastikan modenya `600`
   (`chmod 600 /opt/absensi-v2/.env`). Jangan commit `.env`.
 - Kode pemasangan hanya untuk sekali pemasangan awal. Jangan dibagikan.
-- Pakai `ADMIN_TOKEN` yang panjang dan acak.
+- Pakai `ADMIN_PASS` yang panjang dan acak.
 - Jangan membuka port 8000 ke internet. Akses admin dari luar toko lewat
   **Tailscale**, bukan IP publik.
 - Backup berisi salinan `.env`; simpan di tempat aman.

@@ -128,16 +128,16 @@ else
   ok ".env sudah ada — tidak ditimpa"
 fi
 
-# Isi ADMIN_TOKEN acak bila masih kosong.
-ADMIN_TOKEN_BARU="$(python3 - <<'PY'
+# Isi ADMIN_PASS acak (sandi dashboard) bila masih kosong.
+ADMIN_PASS_BARU="$(python3 - <<'PY'
 import secrets, string
 print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(32)))
 PY
 )"
-ADMIN_TOKEN_BARU="$ADMIN_TOKEN_BARU" ENV_PATH="$TARGET_DIR/.env" python3 - <<'PY'
+ADMIN_PASS_BARU="$ADMIN_PASS_BARU" ENV_PATH="$TARGET_DIR/.env" python3 - <<'PY'
 import os
 path = os.environ["ENV_PATH"]
-baru = os.environ["ADMIN_TOKEN_BARU"]
+baru = os.environ["ADMIN_PASS_BARU"]
 try:
     lines = open(path, encoding="utf-8").read().splitlines()
 except OSError:
@@ -145,21 +145,21 @@ except OSError:
 keluar = []
 ketemu = False
 for raw in lines:
-    if raw.strip().startswith("ADMIN_TOKEN="):
+    if raw.strip().startswith("ADMIN_PASS="):
         ketemu = True
         nilai = raw.split("=", 1)[1].strip().strip('"').strip("'")
-        keluar.append(raw if nilai else "ADMIN_TOKEN=" + baru)
+        keluar.append(raw if nilai else "ADMIN_PASS=" + baru)
     else:
         keluar.append(raw)
 if not ketemu:
-    keluar.append("ADMIN_TOKEN=" + baru)
+    keluar.append("ADMIN_PASS=" + baru)
 tmp = path + ".tmp-install"
 with open(tmp, "w", encoding="utf-8") as fh:
     fh.write("\n".join(keluar).rstrip() + "\n")
 os.chmod(tmp, 0o600)
 os.replace(tmp, path)
 PY
-ok "ADMIN_TOKEN dipastikan terisi (tidak ditampilkan di layar)"
+ok "Sandi dashboard (ADMIN_PASS) dipastikan terisi"
 
 if [ ! -f "$TARGET_DIR/.setup-kode" ] || [ ! -s "$TARGET_DIR/.setup-kode" ]; then
   KODE_BARU="$(python3 - <<'PY'
@@ -247,7 +247,7 @@ echo "  ${TEBAL}IP LAN        :${NOL} $LAN_IP"
 echo "  ${TEBAL}Buka wizard   :${NOL} http://$LAN_IP:$PORT_APP/setup"
 [ -n "$TS_IP" ] && echo "                   http://$TS_IP:$PORT_APP/setup"
 echo "  ${TEBAL}Kode pemasangan:${NOL} ${KODE_PASANG:-'(lihat .setup-kode)'}"
-echo "  ${TEBAL}Sandi dashboard:${NOL} lihat ADMIN_TOKEN di $TARGET_DIR/.env"
+echo "  ${TEBAL}Sandi dashboard:${NOL} lihat ADMIN_PASS di $TARGET_DIR/.env"
 echo "  ${TEBAL}Log layanan    :${NOL} $LOG_FILE"
 echo
 

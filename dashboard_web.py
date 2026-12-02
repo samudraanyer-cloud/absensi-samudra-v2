@@ -1,6 +1,6 @@
 """Dashboard web absensi: pantau + edit data dari browser.
 
-Login: token akses (ADMIN_TOKEN di .env) + sesi cookie.
+Login: sandi dashboard (ADMIN_PASS di .env) + sesi cookie.
 Akses: http://192.168.5.2:8000/dashboard  atau  http://100.64.43.50:8000/dashboard
 """
 import hashlib
@@ -21,7 +21,7 @@ SESI: dict[str, int] = {}   # token sesi -> waktu kedaluwarsa (epoch)
 
 
 def _token_admin() -> str:
-    return os.getenv("ADMIN_TOKEN") or ""
+    return os.getenv("ADMIN_PASS") or os.getenv("ADMIN_TOKEN") or ""
 
 
 def _cek_sesi(request: Request) -> bool:
@@ -394,16 +394,16 @@ def halaman_login(galat: str = "") -> str:
           <div class="login-mark">🗂️</div>
           <p class="eyebrow">Akses terbatas</p>
           <h2 class="login-title" id="judul-masuk">Masuk Dashboard</h2>
-          <p class="login-sub">Gunakan token admin untuk membuka panel absensi.</p>
+          <p class="login-sub">Gunakan sandi dashboard untuk membuka panel absensi.</p>
           {pesan}
           <form method="post" action="{_U('/dashboard/masuk')}" class="login-form">
-            <label for="token-admin">Token admin</label>
-            <input id="token-admin" type="password" name="token"
-              placeholder="Masukkan token admin" autocomplete="current-password" required autofocus>
+            <label for="token-admin">Sandi</label>
+            <input id="token-admin" type="password" name="sandi"
+              placeholder="Masukkan sandi" autocomplete="current-password" required autofocus>
             <button type="submit">Masuk ke dashboard</button>
           </form>
           <p class="login-hint">Token tersimpan di berkas <code>.env</code> pada variabel
-          <code>ADMIN_TOKEN</code> di server absensi.</p>
+          <code>ADMIN_PASS</code> di server absensi, atau atur ulang di wizard <code>/setup</code>.</p>
         </section>
         </div>""",
     )

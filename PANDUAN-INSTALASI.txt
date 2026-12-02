@@ -124,7 +124,7 @@ Contoh output yang harus terlihat:
     IP LAN         : 192.168.1.50
     Buka wizard    : http://192.168.1.50:8000/setup
     Kode pemasangan: A1B2C3D4
-    Sandi dashboard: lihat ADMIN_TOKEN di /opt/absensi-v2/.env
+    Sandi dashboard: lihat ADMIN_PASS di /opt/absensi-v2/.env
     Log layanan    : /var/log/absensi-v2.log
 
 Catat IP LAN dan kode pemasangan. Jika kode tidak terlihat lagi:
@@ -144,7 +144,7 @@ Langkah 3 - Buka wizard dari HP
 4. Tekan Buka wizard.
 
 Harusnya muncul Langkah 1 dari 5 - Identitas & Alamat. Bila yang muncul
-permintaan sandi admin, server sudah pernah dipasang: masukkan ADMIN_TOKEN
+permintaan sandi admin, server sudah pernah dipasang: masukkan ADMIN_PASS
 dari /opt/absensi-v2/.env. Kode pemasangan hanya untuk pemasangan awal.
 
 Langkah 4 - Isi 5 langkah wizard
@@ -241,7 +241,7 @@ Angka hanya contoh; sesuaikan kesepakatan toko. Tekan Simpan & Lanjut.
 Wizard 5 - Keamanan & Terapkan
 
 1. Periksa Ringkasan.
-2. Sandi dashboard (ADMIN_TOKEN): kosongkan bila tidak ingin mengganti;
+2. Sandi dashboard (ADMIN_PASS): kosongkan bila tidak ingin mengganti;
    installer sudah membuat sandi acak.
 3. Token panel teknis: boleh dikosongkan.
 4. Tekan Simpan & Jalankan. Muncul Konfigurasi Tersimpan, lalu layanan
@@ -260,9 +260,9 @@ cek harus hijau:
 - Port: port 8000 mendengarkan
 
 Jika ada yang merah, lihat Troubleshooting. Setelah hijau, buka
-http://192.168.1.50:8000/dashboard dan masukkan ADMIN_TOKEN:
+http://192.168.1.50:8000/dashboard dan masukkan ADMIN_PASS:
 
-    grep '^ADMIN_TOKEN=' /opt/absensi-v2/.env
+    grep '^ADMIN_PASS=' /opt/absensi-v2/.env
 
 Harusnya muncul Ringkasan berisi jumlah karyawan, kehadiran hari ini, bonus,
 dan kasbon.
@@ -437,8 +437,8 @@ Troubleshooting
     Solusi: ss -lntp | grep :8000; hentikan aplikasi itu atau ganti port di
       Wizard 1.
 - Sandi dashboard lupa
-    Penyebab umum: ADMIN_TOKEN tidak dicatat
-    Solusi: grep '^ADMIN_TOKEN=' /opt/absensi-v2/.env sebagai root; ganti
+    Penyebab umum: ADMIN_PASS tidak dicatat
+    Solusi: grep '^ADMIN_PASS=' /opt/absensi-v2/.env sebagai root; ganti
       lewat Wizard 5 bila perlu.
 
 - Uji SSH cabang gagal: Permission denied (publickey)
@@ -476,7 +476,7 @@ Installer memperbarui program tanpa menimpa .env, database, atau kode
 pemasangan. Tetap buat backup sebelum update.
 
 Ganti token bot. Di @BotFather pilih bot → /revoke atau /token. Buka wizard
-/setup, masuk dengan ADMIN_TOKEN, lalu Wizard 2 → Ganti token → isi token baru
+/setup, masuk dengan ADMIN_PASS, lalu Wizard 2 → Ganti token → isi token baru
 → Uji Token → simpan. Alternatif: edit BOT_TOKEN di /opt/absensi-v2/.env, lalu
 systemctl restart absensi-v2.
 
@@ -492,7 +492,7 @@ Keamanan
 - .env berisi token dan sandi. Pastikan chmod 600 /opt/absensi-v2/.env.
 - Kode pemasangan hanya untuk sekali pemasangan. Setelah wizard selesai,
 kode tidak diperlukan lagi. Jangan kirim ke chat/grup.
-- ADMIN_TOKEN harus panjang dan acak; jangan memakai 123456 atau nama toko.
+- ADMIN_PASS harus panjang dan acak; jangan memakai 123456 atau nama toko.
 - Jangan membuka port 8000 ke internet lewat port forwarding. Cukup akses
 dari WiFi toko.
 - Untuk admin dari luar toko, gunakan Tailscale, bukan IP publik.

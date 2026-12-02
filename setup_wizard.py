@@ -9,7 +9,7 @@ Modul mandiri (tanpa bot.py / aiogram). Dipasang di api_server.py:
 Dua mode:
   * pemasangan  -> BOT_TOKEN masih kosong/placeholder; wajib kode pemasangan
                    dan hanya bisa dibuka dari jaringan lokal/loopback.
-  * panel       -> sudah terpasang; wajib sesi dashboard atau ADMIN_TOKEN.
+  * panel       -> sudah terpasang; wajib sesi dashboard atau ADMIN_PASS.
 
 Semua nilai disimpan ke .env, tabel shops, dan tabel bonus_rules.
 """
@@ -154,7 +154,7 @@ def _kode_benar(kode: str) -> bool:
 
 
 def _sandi_benar(sandi: str) -> bool:
-    asli = _env_get("ADMIN_TOKEN") or ""
+    asli = _env_get("ADMIN_PASS") or _env_get("ADMIN_TOKEN") or ""
     return bool(asli and sandi and secrets.compare_digest(str(sandi), asli))
 
 
@@ -865,7 +865,8 @@ def _perubahan_env(d: dict[str, Any]) -> dict[str, str]:
     elif not lama or lama == "ISI_BOT_TOKEN_ANDA":
         perubahan["BOT_TOKEN"] = token
     if (d.get("admin_token") or "").strip():
-        perubahan["ADMIN_TOKEN"] = d["admin_token"].strip()
+        perubahan["ADMIN_PASS"] = d["admin_token"].strip()
+        perubahan["ADMIN_TOKEN"] = ""   # kunci lama dibuang
     if (d.get("panel_token") or "").strip():
         perubahan["PANEL_TOKEN"] = d["panel_token"].strip()
     return perubahan
@@ -1308,7 +1309,7 @@ def _hlm_login(pesan: str = "") -> str:
         tombol = "Buka wizard"
     else:
         judul = "Masuk Panel Konfigurasi"
-        sub = "Masukkan sandi admin dashboard (ADMIN_TOKEN)."
+        sub = "Masukkan sandi dashboard."
         nama_input = "sandi"
         label = "Sandi admin"
         tombol = "Masuk"
@@ -1605,7 +1606,7 @@ Pratinjau berubah otomatis saat Anda mengetik.</p>
 
 
 def _form_step5(request: Request, d: dict[str, Any]) -> str:
-    lama_admin = _env_get("ADMIN_TOKEN")
+    lama_admin = _env_get("ADMIN_PASS") or _env_get("ADMIN_TOKEN")
     status_admin = ("Sandi saat ini tersimpan (tidak ditampilkan penuh)."
                     if lama_admin else "Belum ada sandi admin — isi sekarang.")
     b = d["bonus"]

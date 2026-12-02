@@ -69,7 +69,8 @@ LOG_FILE = Path(os.getenv("LOG_FILE", "/var/log/absensi-v2.log"))
 PY = Path(os.getenv("PY", "/opt/absensi-v2/venv/bin/python"))
 PORT = int(os.getenv("PANEL_PORT", "8010"))   # hanya dipakai bila dijalankan mandiri
 # Token: kalau PANEL_TOKEN kosong, pakai ADMIN_TOKEN dashboard absensi.
-PANEL_TOKEN = os.getenv("PANEL_TOKEN") or os.getenv("ADMIN_TOKEN") or ""
+PANEL_TOKEN = (os.getenv("PANEL_TOKEN") or os.getenv("ADMIN_PASS")
+               or os.getenv("ADMIN_TOKEN") or "")
 KEEP_BACKUPS = int(os.getenv("KEEP_BACKUPS", "30"))
 READ_ONLY = (os.getenv("READ_ONLY", "1").strip().lower() in ("1", "true", "yes", "on"))
 
@@ -183,7 +184,7 @@ def login_page(err: str = "") -> HTMLResponse:
       <p class="muted">hg680p-absen · {esc(SERVICE)}</p>
       {f'<div class="bad">{esc(err)}</div>' if err else ''}
       <form method="post" action="{U('/masuk')}">
-        <input type="password" name="token" placeholder="Token panel" autofocus>
+        <input type="password" name="sandi" placeholder="Sandi dashboard" autofocus>
         <button>Masuk</button>
       </form>
       <p class="muted kecil">Token ada di /opt/absensi-admin/.env (PANEL_TOKEN)</p>
@@ -324,16 +325,17 @@ GAGAL: dict[str, tuple[int, float]] = {}
 
 @app.post("/panel/masuk")
 @router.post("/masuk")
-async def masuk_post(request: Request, token: str = Form("")):
+async def masuk_post(request: Request, token: str = Form(""), sandi: str = Form("")):
+    sandi = (sandi or token or "").strip()
     ipc = request.client.host if request.client else "?"
     n, sampai = GAGAL.get(ipc, (0, 0.0))
     if n >= 5 and time.time() < sampai:
         return login_page(f"Terlalu banyak percobaan, coba lagi {int(sampai - time.time())} detik lagi")
     if not PANEL_TOKEN:
-        return login_page("PANEL_TOKEN belum diset di .env panel")
-    if not secrets.compare_digest(token.strip(), PANEL_TOKEN):
+        return login_page("Sandi dashboard belum diset di .env")
+    if not secrets.compare_digest(sandi, PANEL_TOKEN):
         GAGAL[ipc] = (n + 1, time.time() + 60 * min(30, n + 1))
-        return login_page("Token salah")
+        return login_page("Sandi salah")
     tok = secrets.token_urlsafe(24)
     SESI[tok] = time.time() + 8 * 3600
     r = RedirectResponse(U("/panel/"), status_code=303)
@@ -527,10 +529,10 @@ def cek_ssh() -> dict:
 
 
 def cek_token() -> dict:
-    tok = app_env().get("ADMIN_TOKEN", "")
+    tok = app_env().get("ADMIN_PASS", "") or app_env().get("ADMIN_TOKEN", "")
     n = len(tok)
     st = "ok" if n >= 20 else ("warn" if n >= 12 else "bad")
-    return {"status": st, "judul": "Token admin dashboard",
+    return {"status": st, "judul": "Sandi dashboard",
             "detail": f"panjang {n} karakter" + ("" if n >= 20 else " → disarankan ≥20")}
 
 
@@ -1809,7 +1811,7 @@ async def pengaturan(request: Request):
         for i, (nama, nilai) in enumerate(kolom))
 
     daftar_env = [
-        "BOT_TOKEN", "CHANNEL_ID", "ADMIN_TG_ID", "ADMIN_TOKEN",
+        "BOT_TOKEN", "CHANNEL_ID", "ADMIN_TG_ID", "ADMIN_PASS", "ADMIN_TOKEN",
         "COMPANY_NAME", "SERVER_PUBLIC_URL", "PORT", "TEST_MODE", "READ_ONLY",
         "SERVICE", "DB_PATH", "AI_MODEL",
     ]
@@ -1828,7 +1830,7 @@ async def pengaturan(request: Request):
       <h2 style="margin-top:0">📖 Tutorial Singkat</h2>
       <ol class="kecil" style="line-height:1.7;margin:6px 0 0 18px;padding:0">
         <li><b>Login dashboard</b> — buka <code>http://&lt;ip-box&gt;:8000/dashboard</code>,
-            lalu masuk memakai <code>ADMIN_TOKEN</code> yang ada di <code>.env</code>.</li>
+            lalu masuk memakai <b>sandi dashboard</b> yang Anda buat di wizard <code>/setup</code>.</li>
         <li><b>Absen via bot Telegram</b> — buka bot, ketik <code>/start</code>, pilih
             <b>Absen Sekarang</b>, izinkan akses lokasi. Absensi tercatat hanya bila HP
             berada di jaringan toko yang terdaftar.</li>

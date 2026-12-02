@@ -426,17 +426,18 @@ async def web_login_form(request: Request):
 
 
 @app.post("/dashboard/masuk")
-async def web_login_proses(request: Request, token: str = Form(...)):
-    """Satu gerbang: token dashboard (ADMIN_TOKEN) atau token panel lama."""
+async def web_login_proses(request: Request, token: str = Form(""),
+                            sandi: str = Form("")):
+    """Satu gerbang: sandi dashboard (ADMIN_PASS) atau sandi panel lama."""
     import secrets as _sec
     import dashboard_web as w
-    token = (token or "").strip()
+    token = (sandi or token or "").strip()
     sah = w.cocok_token(token)
     if not sah:
         tok_panel = os.getenv("PANEL_TOKEN") or ""
         sah = bool(PANEL_ADA and tok_panel and _sec.compare_digest(token, tok_panel))
     if not sah:
-        return HTMLResponse(w.halaman_login("Token salah."), status_code=401)
+        return HTMLResponse(w.halaman_login("Sandi salah."), status_code=401)
     tok = w.buat_sesi()
     resp = RedirectResponse("/dashboard", status_code=303)
     resp.set_cookie(w.COOKIE, tok, httponly=True, samesite="lax", max_age=8 * 3600)

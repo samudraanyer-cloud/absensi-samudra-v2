@@ -98,7 +98,7 @@ Kaitkan #nomor, lalu pilih ID karyawan yang sesuai.
 4. Dashboard web
 ----------------
 
-Buka http://IP-BOX:8000/dashboard, masukkan ADMIN_TOKEN. Menu:
+Buka http://IP-BOX:8000/dashboard, masukkan ADMIN_PASS. Menu:
 
 - 🏠 Ringkasan: Kehadiran hari ini, libur, total bonus, gaji menunggu, kasbon
   aktif, pintu cepat.
