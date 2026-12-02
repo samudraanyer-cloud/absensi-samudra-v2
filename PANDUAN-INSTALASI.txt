@@ -343,6 +343,54 @@ HP karyawan cabang tersambung ke WiFi cabang → bot → 📍 Absen → 🏪 Abs
 [cabang]. Pastikan kartu berhasil muncul dan lokasi tercatat di dashboard
 pusat.
 
+Langkah 8 - Pantau box cabang (CPU, RAM, suhu)
+----------------------------------------------
+
+Lakukan bila punya lebih dari satu cabang. Pusat bisa membaca kondisi box
+cabang lewat Tailscale, dan bot bisa menampilkannya saat diminta.
+
+8.1 Pastikan Tailscale tersambung di kedua sisi
+
+Di box cabang:
+
+    tailscale status
+    tailscale ip -4
+
+Harus muncul IP 100.x. Catat IP itu; inilah yang dipakai pusat.
+
+8.2 Salin satu perintah dari wizard pusat
+
+1. Di pusat buka /setup, masuk, lalu Langkah 3.
+2. Gulir ke "Pantau box cabang (CPU, RAM, suhu)".
+3. Klik Salin perintah, lalu tempel di box cabang (sebagai root):
+
+    curl -fsSL http://100.64.43.50:8000/setup/skrip-pantau -o pantau.sh && bash pantau.sh
+
+Skrip itu hanya menambah SATU kunci publik pusat di
+/root/.ssh/authorized_keys, dibatasi hanya dari jaringan Tailscale. Password
+root, konfigurasi SSH, dan data absen tidak diubah. Aman dijalankan ulang.
+
+Harusnya muncul:
+
+    SSH server aktif (port 22)
+    Kunci pusat ditambahkan (hanya dari 100.64.0.0/10)
+    IP Tailscale box ini: 100.x.y.z
+
+8.3 Uji dari pusat
+
+Di wizard Langkah 3, isi "IP Tailscale / IP LAN box cabang" lalu tekan
+Uji SSH. Harusnya muncul satu baris berisi host, suhu, CPU, RAM, dan disk
+box cabang.
+
+8.4 Lihat di bot
+
+Buka bot, masuk Panel Admin, pilih Cabang, lalu Pantau pada cabang yang
+diinginkan. Isinya: koneksi ke pusat, suhu, beban CPU, RAM, storage, dan IP.
+Tombol yang sama juga dipakai untuk memeriksa apakah karyawan cabang bisa
+absen.
+
+Bila uji SSH gagal, lihat Troubleshooting.
+
 Troubleshooting
 ---------------
 
@@ -389,6 +437,19 @@ Troubleshooting
     Penyebab umum: ADMIN_TOKEN tidak dicatat
     Solusi: grep '^ADMIN_TOKEN=' /opt/absensi-v2/.env sebagai root; ganti
       lewat Wizard 5 bila perlu.
+
+- Uji SSH cabang gagal: Permission denied (publickey)
+    Penyebab: skrip pemasangan-pantau.sh belum dijalankan di box cabang, atau
+      kunci dihapus.
+    Solusi: jalankan ulang perintah dari wizard Langkah 3 di box cabang, lalu
+      tekan Uji SSH lagi.
+- Uji SSH cabang gagal: Connection timed out
+    Penyebab: Tailscale box cabang mati/keluar, atau IP yang diisi salah.
+    Solusi: di box cabang jalankan tailscale status; pastikan IP di wizard sama
+      dengan tailscale ip -4.
+- Kondisi cabang di bot kosong / "tidak tersedia"
+    Penyebab: agen cabang belum versi baru dan kunci SSH belum dipasang.
+    Solusi: pasang kunci lewat pemasangan-pantau.sh, lalu ulangi Pantau.
 
 Perawatan rutin
 ---------------

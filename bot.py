@@ -2757,6 +2757,24 @@ def _status_cabang(ip: str, port: int, jeda: float = 4.0) -> dict:
             hasil["sama_dengan"] = host
     except Exception as exc:  # noqa: BLE001
         hasil["galat"] = type(exc).__name__
+
+    # Agen HTTP tidak menjawab -> coba jalur SSH (kunci dipasang lewat
+    # pemasangan-pantau.sh). Hasilnya berbentuk sama, jadi penampil metrik
+    # yang sudah ada tidak perlu diubah.
+    if not hasil["online"]:
+        try:
+            import pantau_cabang
+            ssh = pantau_cabang.baca(ip, port)
+            if ssh.get("ok") and ssh.get("data"):
+                hasil["data"] = ssh["data"]
+                hasil["online"] = True
+                hasil["galat"] = ""
+                hasil["sumber"] = "ssh"
+                host = str((hasil["data"] or {}).get("host") or "")
+                if host and host == _host_pusat():
+                    hasil["sama_dengan"] = host
+        except Exception as exc:  # noqa: BLE001
+            hasil["galat_ssh"] = type(exc).__name__
     return hasil
 
 
@@ -2841,8 +2859,9 @@ def _teks_metrik_cabang(m: dict | None) -> str:
     for x in (m.get("ip") or []):
         ip_rows += (f"  {x.get('jenis', '-'):<10} <code>{x.get('ip')}</code>"
                     f" {'🟢' if x.get('aktif') else '⚪'}\n")
+    asal = " · via SSH" if str(m.get("sumber") or "") == "ssh" else " · via agen"
     return (
-        "\n<b>Kondisi box cabang</b>\n"
+        f"\n<b>Kondisi box cabang</b>{asal}\n"
         f"  Perangkat : {_pendek(str(m.get('model') or '-'), 30)} · "
         f"{m.get('n_cpu', '-')} core\n"
         f"  Uptime    : <b>{m.get('uptime', '-')}</b>\n"

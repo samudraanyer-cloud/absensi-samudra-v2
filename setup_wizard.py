@@ -49,6 +49,11 @@ try:  # dashboard boleh tidak ada saat uji modul terpisah
 except Exception:  # noqa: BLE001
     dashboard = None
 
+try:  # pembaca metrik cabang lewat SSH (opsional)
+    import pantau_cabang
+except Exception:  # noqa: BLE001
+    pantau_cabang = None
+
 APP_DIR = Path(os.getenv("APP_DIR") or Path(__file__).resolve().parent)
 ENV_FILE = APP_DIR / ".env"
 COOKIE = "setup_sesi"
@@ -1182,6 +1187,15 @@ JS = r"""
         else{set('hasil-channel','❌ '+j.pesan,false);}
       }catch(e){set('hasil-channel','❌ gagal: '+e,false);}
     },
+    ujiSsh:async function(){
+      var ip=nilai('uji_ip');
+      if(!ip){set('hasil-ssh','❌ Isi IP cabang dulu.',false);return;}
+      set('hasil-ssh','Menguji SSH ke '+ip+'… (maks 12 detik)',true);
+      try{var j=await kirim('/setup/uji/ssh',{ip:ip});
+        if(j.ok){set('hasil-ssh','✅ '+j.pesan,true);}
+        else{set('hasil-ssh','❌ '+(j.pesan||'gagal'),false);}
+      }catch(e){set('hasil-ssh','❌ gagal: '+e,false);}
+    },
     gantiToken:function(){var f=$('bot_token');if(!f)return;f.type='text';f.value='';f.focus();
       var c=$('ganti_token');if(c)c.value='1';var b=$('btn-ganti');if(b)b.style.display='none';},
     sandiAcak:function(){var f=$('admin_token');if(!f)return;var s='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
@@ -1446,6 +1460,9 @@ def _form_step3(request: Request, d: dict[str, Any]) -> str:
     port = _port_draft(d)
     pusat = _ip_ts_utama() or (d.get("ip_akses") or "").strip() or _ip_lan_utama()
     contoh_kode = (d.get("cabang") or [{}])[0].get("kode") or "TOKO2"
+    _, pubkey = kunci_pantau()
+    cmd_pantau = (f"curl -fsSL http://{pusat}:{port}/setup/skrip-pantau "
+                  f"-o pantau.sh && bash pantau.sh")
     cmd = (f"curl -fsSL http://{pusat}:{port}/setup/skrip-cabang "
            f"-o pemasangan-cabang.sh && bash pemasangan-cabang.sh "
            f"{contoh_kode} {pusat}")
@@ -1507,6 +1524,26 @@ Tailscale <code>100.64.1.10</code>.</p>
 <p class="catatan">Cara kerja: HP karyawan membuka alamat LAN box cabang. Box cabang
 meneruskan permintaan ke server pusat, dan pusat mencatat bahwa absen datang dari
 cabang tersebut lewat IP Tailscale box.</p>
+
+<h2>Pantau box cabang (CPU, RAM, suhu)</h2>
+<p class="sub">Setelah Tailscale tersambung di kedua sisi, jalankan satu perintah ini
+di <b>tiap box cabang</b>. Skripnya hanya menambah satu kunci publik (dibatasi hanya
+dari jaringan Tailscale) supaya pusat bisa membaca kondisi box — tanpa mengubah
+password atau konfigurasi SSH.</p>
+<div class="kode" id="perintah-pantau">{e(cmd_pantau)}</div>
+<div class="aksi"><button type="button" class="mini" data-copy="{e(cmd_pantau)}">Salin perintah</button>
+<a class="tombol mini" href="/setup/skrip-pantau">Unduh skrip</a></div>
+<details style="margin:10px 0 4px"><summary class="petunjuk" style="cursor:pointer">
+Lihat kunci publik pusat (untuk dipasang manual)</summary>
+<div class="kode" style="margin-top:8px">{e(pubkey or "(kunci belum bisa dibuat — ssh-keygen tidak tersedia)")}</div>
+</details>
+<h3 style="margin-top:18px">Uji baca kondisi cabang</h3>
+<div class="baris"><div><label for="uji_ip">IP Tailscale / IP LAN box cabang</label>
+<input id="uji_ip" placeholder="100.64.1.10" inputmode="decimal"></div>
+<div style="display:flex;align-items:flex-end"><button type="button" class="mini" onclick="WIZ.ujiSsh()">Uji SSH</button></div></div>
+<div id="hasil-ssh" class="hasil"></div>
+<p class="petunjuk">Bila tombol ini berhasil, bot juga bisa menampilkan kondisi cabang:
+🛡️ Panel Admin → 🏬 Cabang → Pantau.</p>
 </div>
 </section><div class="aksi"><button class="utama" type="submit">Simpan &amp; Lanjut →</button></div></form>"""
     return _kerangka("Langkah 3 — Cabang", isi)
@@ -2058,6 +2095,61 @@ async def setup_status_json(request: Request):
         return JSONResponse({"gagal": f"gagal: {exc}"}, status_code=200)
 
 
+@router.get("/setup/skrip-pantau")
+async def setup_skrip_pantau(request: Request):
+    """Skrip untuk box cabang, dengan kunci publik pusat sudah disisipkan."""
+    tolak = _tolak_akses(request)
+    if tolak:
+        return tolak
+    berkas = APP_DIR / "pemasangan-pantau.sh"
+    if not berkas.exists():
+        return Response("pemasangan-pantau.sh tidak ditemukan di folder aplikasi.\n",
+                        media_type="text/plain; charset=utf-8", status_code=404)
+    _, pub = kunci_pantau()
+    if not pub:
+        return Response("Kunci publik pusat belum bisa dibuat. Jalankan ssh-keygen "
+                        "di server lalu buka ulang halaman ini.\n",
+                        media_type="text/plain; charset=utf-8", status_code=200)
+    try:
+        isi = berkas.read_text(encoding="utf-8").replace("__PUBKEY__", pub)
+    except OSError as exc:
+        return Response(f"gagal membaca skrip: {exc}\n",
+                        media_type="text/plain; charset=utf-8", status_code=200)
+    return Response(isi, media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="pantau.sh"'})
+
+
+@router.post("/setup/uji/ssh")
+async def setup_uji_ssh(request: Request):
+    """Uji baca metrik cabang lewat SSH dari wizard."""
+    tolak = _api_tolak(request)
+    if tolak:
+        return tolak
+    form = await request.form()
+    ip = _ambil(form, "ip")
+    if not ip:
+        return JSONResponse({"ok": False, "pesan": "IP cabang belum diisi."})
+    if pantau_cabang is None:
+        return JSONResponse({"ok": False, "pesan": "Modul pantau_cabang.py tidak ada."})
+    _, pub = kunci_pantau()
+    if not pub:
+        return JSONResponse({"ok": False,
+                             "pesan": "Kunci pantau belum dibuat (ssh-keygen gagal)."})
+    hasil = pantau_cabang.baca(ip)
+    if not hasil.get("ok"):
+        return JSONResponse({"ok": False, "pesan": hasil.get("pesan") or "gagal"})
+    d = hasil["data"] or {}
+    ram, disk = d.get("ram") or {}, d.get("disk") or {}
+    suhu = d.get("suhu")
+    return JSONResponse({
+        "ok": True,
+        "pesan": (f"{d.get('host')} · suhu {suhu if suhu is not None else 'n/a'}°C · "
+                  f"CPU {(d.get('cpu') or 0):.0f}% · RAM {(ram.get('persen') or 0):.0f}% · "
+                  f"disk {(disk.get('persen') or 0):.0f}%"),
+        "data": d,
+    })
+
+
 @router.get("/setup/skrip-cabang")
 async def setup_skrip_cabang(request: Request):
     tolak = _tolak_akses(request)
@@ -2075,6 +2167,28 @@ async def setup_skrip_cabang(request: Request):
     return Response(
         isi, media_type="text/plain; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="pemasangan-cabang.sh"'})
+
+
+PANTAU_DIR = APP_DIR / ".pantau"
+PANTAU_KEY = PANTAU_DIR / "id_ed25519"
+
+
+def kunci_pantau() -> tuple[str, str]:
+    """Pastikan kunci SSH pusat ada; kembalikan (path_privat, isi_publik)."""
+    try:
+        PANTAU_DIR.mkdir(parents=True, exist_ok=True)
+        os.chmod(PANTAU_DIR, 0o700)
+        if not PANTAU_KEY.exists():
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "",
+                            "-C", f"pantau@{socket.gethostname()}",
+                            "-f", str(PANTAU_KEY)],
+                           check=True, capture_output=True, timeout=30)
+            os.chmod(PANTAU_KEY, 0o600)
+        pub = PANTAU_KEY.with_suffix(".pub")
+        return str(PANTAU_KEY), pub.read_text(encoding="utf-8").strip()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[setup] kunci pantau gagal: {exc}", flush=True)
+        return "", ""
 
 
 SELESAI_FILE = APP_DIR / ".setup-selesai"

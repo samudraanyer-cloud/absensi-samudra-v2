@@ -66,6 +66,9 @@ Buka 🛡️ Panel Admin. Menu yang tersedia:
 - 📈 Laporan / 🏆 Peringkat: Rekap gaji, bonus, kasbon, absen, libur, lembur;
   peringkat terpagi.
 - 🔗 Link Absen: Kelola toko/cabang, kode toko, alamat absen, dan CIDR WiFi.
+- 🏬 Cabang: daftar cabang + tombol Pantau. Isinya koneksi ke pusat, suhu,
+  CPU, RAM, storage, dan IP box cabang. Kalau angka kondisi box kosong,
+  pasang kunci pantau di box cabang (lihat PANDUAN-INSTALASI.txt Langkah 8).
 - 🔄⚙️ Sistem: Status server, info perangkat, restart layanan, backup,
   diagnosa, panduan.
 
