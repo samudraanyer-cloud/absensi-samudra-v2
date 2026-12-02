@@ -262,3 +262,17 @@ dan tombol "Ubah" membuka bagian itu.
 - Kartu "Periksa cepat" menautkan Ringkasan terpasang, Status layanan, dan
   Dashboard.
 
+Mengubah & menguji cabang (Langkah 3)
+-------------------------------------
+
+Setiap baris cabang bisa langsung diubah: kode, nama, IP LAN box, IP Tailscale
+box, dan CIDR tambahan. Tombolnya:
+
+- Simpan daftar cabang  -> menyimpan perubahan tanpa pindah bagian
+- Uji SSH               -> menguji akses pusat ke box cabang (butuh kunci dari
+                           pantau.sh; bila ditolak, jalankan perintah pantau.sh
+                           di box cabang itu)
+- Uji absen             -> menguji halaman absen/agen cabang lewat HTTP, hasilnya
+                           berisi nama host, aplikasi, dan lama respons (ms)
+- Hapus                 -> menghapus baris dari daftar (data absen tidak dihapus)
+

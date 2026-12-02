@@ -15,6 +15,7 @@ Semua nilai disimpan ke .env, tabel shops, dan tabel bonus_rules.
 """
 from __future__ import annotations
 
+import asyncio
 import html
 import ipaddress
 import json
@@ -1239,6 +1240,26 @@ JS = r"""
         else{set('hasil-channel','❌ '+j.pesan,false);}
       }catch(e){set('hasil-channel','❌ gagal: '+e,false);}
     },
+    ujiBaris:async function(btn){
+      var tr=btn.closest('tr'), kotak=tr?tr.querySelector('.hasil'):null;
+      var ip=(btn.dataset.ssh||'').trim()||(btn.dataset.alt||'').trim();
+      function tulis(t,ok){if(kotak){kotak.textContent=t;kotak.className='hasil kecil '+(ok?'ok':'bad');}}
+      if(!ip){tulis('Isi IP Tailscale atau IP LAN dulu.',false);return;}
+      tulis('Menguji SSH ke '+ip+'…',true);
+      try{var j=await kirim('/setup/uji/ssh',{ip:ip});
+        if(j.ok){tulis('✅ '+j.pesan,true);}else{tulis('❌ '+(j.pesan||'gagal'),false);}
+      }catch(e){tulis('❌ gagal: '+e,false);}
+    },
+    ujiAbsen:async function(btn){
+      var tr=btn.closest('tr'), kotak=tr?tr.querySelector('.hasil'):null;
+      var ip=(btn.dataset.ip||'').trim();
+      function tulis(t,ok){if(kotak){kotak.textContent=t;kotak.className='hasil kecil '+(ok?'ok':'bad');}}
+      if(!ip){tulis('Isi IP LAN box dulu.',false);return;}
+      tulis('Menguji http://'+ip+':8000/api/status …',true);
+      try{var j=await kirim('/setup/uji/absen',{ip:ip});
+        if(j.ok){tulis('✅ '+j.pesan,true);}else{tulis('❌ '+(j.pesan||'gagal'),false);}
+      }catch(e){tulis('❌ gagal: '+e,false);}
+    },
     ujiSsh:async function(){
       var ip=nilai('uji_ip');
       if(!ip){set('hasil-ssh','❌ Isi IP cabang dulu.',false);return;}
@@ -1520,7 +1541,13 @@ placeholder="192.168.1.10" inputmode="decimal"></td>
 placeholder="100.64.1.10" inputmode="decimal"></td>
 <td data-label="CIDR WiFi (opsional)"><input name="cabang_cidr" value="{e(row.get('cidr'))}"
 placeholder="192.168.1.0/24"></td>
-<td class="kolom-hapus"><button type="button" class="mini bahaya hapus-baris" title="Hapus baris">✕ Hapus</button></td>
+<td class="kolom-hapus" data-label="Aksi">
+<button type="button" class="mini uji-ssh" data-ssh="{e(row.get('ip_ts') or '')}"
+ data-alt="{e(row.get('ip_lan') or '')}" onclick="WIZ.ujiBaris(this)">🔌 Uji SSH</button>
+<button type="button" class="mini uji-absen" data-ip="{e(row.get('ip_lan') or row.get('ip_ts') or '')}"
+ onclick="WIZ.ujiAbsen(this)">🌐 Uji absen</button>
+<button type="button" class="mini bahaya hapus-baris" title="Hapus baris">✕ Hapus</button>
+<div class="hasil kecil" style="margin-top:6px"></div></td>
 </tr>"""
 
 
@@ -1579,7 +1606,12 @@ berada di toko.</p>
 <th>IP Tailscale box</th><th>CIDR WiFi tambahan</th><th></th></tr></thead>
 <tbody id="tubuh-cabang">{baris}</tbody></table></div>
 <div class="aksi" style="margin-top:0">
-<button type="button" class="mini" onclick="tambahBaris()">+ Tambah cabang</button></div>
+<button type="button" class="mini" onclick="tambahBaris()">+ Tambah cabang</button>
+<button type="submit" class="mini utama" formaction="/setup/langkah/3">💾 Simpan daftar cabang</button></div>
+<p class="petunjuk">Semua kolom bisa langsung diubah (termasuk cabang yang sudah
+terdaftar), lalu tekan <b>Simpan daftar cabang</b>. <b>Uji SSH</b> menguji akses
+pusat ke box cabang (butuh kunci dari <code>pantau.sh</code>), <b>Uji absen</b>
+menguji halaman absen/agen cabang lewat HTTP.</p>
 <p class="petunjuk"><b>IP LAN box</b>: alamat box cabang yang dibuka HP karyawan
 (harus satu jaringan dengan WiFi cabang). <b>IP Tailscale box</b>: alamat box cabang
 di Tailscale, dipakai pusat untuk mengenali bahwa permintaan datang dari cabang itu.
@@ -2454,6 +2486,51 @@ async def setup_skrip_pantau(request: Request):
                     headers={"Content-Disposition": 'attachment; filename="pantau.sh"'})
 
 
+@router.post("/setup/uji/absen")
+async def setup_uji_absen(request: Request):
+    """Cek halaman absen/agen cabang lewat HTTP (tanpa SSH)."""
+    tolak = _api_tolak(request)
+    if tolak:
+        return tolak
+    form = await request.form()
+    ip = _ambil(form, "ip")
+    if not ip:
+        return JSONResponse({"ok": False, "pesan": "IP cabang belum diisi."})
+    d = _draft(request)
+    port = _port_draft(d)
+
+    def _baca(url: str) -> tuple[bool, str]:
+        """Blocking; dijalankan di thread agar tidak membekukan event loop.
+
+        Penting: bila IP yang diuji adalah server ini sendiri, memanggil HTTP
+        secara blocking dari handler async akan deadlock (server tidak bisa
+        menjawab permintaannya sendiri).
+        """
+        mulai = time.time()
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "absensi-wizard"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                isi = r.read().decode("utf-8", "replace")
+            ms = int((time.time() - mulai) * 1000)
+            try:
+                j = json.loads(isi)
+            except ValueError:
+                j = {}
+            host = str((j or {}).get("host") or "-")
+            app = str((j or {}).get("app") or "-")
+            return True, f"{host} · {app} · {ms} ms"
+        except Exception as exc:  # noqa: BLE001
+            return False, f"{type(exc).__name__}: {exc}"[:120]
+
+    galat = "tidak ada port yang dicoba"
+    for p in dict.fromkeys((port, 8000)):
+        ok, pesan = await asyncio.to_thread(_baca, f"http://{ip}:{p}/api/status")
+        if ok:
+            return JSONResponse({"ok": True, "pesan": f"{pesan} (port {p})"})
+        galat = pesan
+    return JSONResponse({"ok": False, "pesan": f"tidak menjawab ({galat})"})
+
+
 @router.post("/setup/uji/ssh")
 async def setup_uji_ssh(request: Request):
     """Uji baca metrik cabang lewat SSH dari wizard."""
@@ -2472,7 +2549,11 @@ async def setup_uji_ssh(request: Request):
                              "pesan": "Kunci pantau belum dibuat (ssh-keygen gagal)."})
     hasil = pantau_cabang.baca(ip)
     if not hasil.get("ok"):
-        return JSONResponse({"ok": False, "pesan": hasil.get("pesan") or "gagal"})
+        pesan = str(hasil.get("pesan") or "gagal")
+        if "Permission denied" in pesan or "publickey" in pesan:
+            pesan += (" — kunci pusat belum terpasang di box itu. Jalankan "
+                      "perintah pantau.sh dari bagian 'Pantau box cabang' di halaman ini.")
+        return JSONResponse({"ok": False, "pesan": pesan})
     d = hasil["data"] or {}
     ram, disk = d.get("ram") or {}, d.get("disk") or {}
     suhu = d.get("suhu")
