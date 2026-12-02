@@ -1531,10 +1531,33 @@ dan muncul pesan 409, hentikan layanan dulu, kirim /start ke bot, lalu coba lagi
     return _kerangka("Langkah 2 — Telegram", isi)
 
 
-def _baris_cabang(row: dict[str, str], i: int) -> str:
+def _kode_pusat(shops: list[dict[str, Any]]) -> str:
+    """Kode toko yang box-nya server ini (agent_url menunjuk IP host ini)."""
+    lokal = set(daftar_ip()["lan"]) | set(daftar_ip()["tailscale"]) | {"127.0.0.1"}
+    for t in shops:
+        # dua bentuk: baris DB (shop_code/agent_url) atau baris formulir (kode/ip_lan/ip_ts)
+        kode = str(t.get("shop_code") or t.get("kode") or "").upper()
+        if kode in ("", "TEMPAT_LAIN"):
+            continue
+        kandidat = [str(t.get("ip_lan") or ""), str(t.get("ip_ts") or "")]
+        m = re.match(r"^https?://([^/:]+)", str(t.get("agent_url") or ""))
+        if m:
+            kandidat.append(m.group(1))
+        if any(k and k in lokal for k in kandidat):
+            return kode
+    for t in shops:
+        kode = str(t.get("shop_code") or "").upper()
+        if kode.startswith("TOKO1"):
+            return kode
+    return ""
+
+
+def _baris_cabang(row: dict[str, str], i: int, pusat: str = "") -> str:
+    badge = ('<span class="pil ok" title="Server ini">PUSAT · server ini</span>'
+             if pusat and str(row.get("kode") or "").upper() == pusat else "")
     return f"""<tr>
 <td data-label="Kode"><input name="cabang_kode" value="{e(row.get('kode'))}" placeholder="TOKO{i}"></td>
-<td data-label="Nama"><input name="cabang_nama" value="{e(row.get('nama'))}" placeholder="Nama cabang"></td>
+<td data-label="Nama"><input name="cabang_nama" value="{e(row.get('nama'))}" placeholder="Nama cabang">{badge}</td>
 <td class="kolom-lan" data-label="IP LAN box"><input name="cabang_ip_lan" value="{e(row.get('ip_lan'))}"
 placeholder="192.168.1.10" inputmode="decimal"></td>
 <td data-label="IP Tailscale box"><input name="cabang_ip_ts" value="{e(row.get('ip_ts'))}"
@@ -1561,7 +1584,9 @@ def _form_step3(request: Request, d: dict[str, Any]) -> str:
     cmd = (f"curl -fsSL http://{pusat}:{port}/setup/skrip-cabang "
            f"-o pemasangan-cabang.sh && bash pemasangan-cabang.sh "
            f"{contoh_kode} {pusat}")
-    baris = "".join(_baris_cabang(r, i) for i, r in enumerate(d.get("cabang") or [], 1))
+    pusat_kode = _kode_pusat(d.get("cabang") or [])
+    baris = "".join(_baris_cabang(r, i, pusat_kode)
+                    for i, r in enumerate(d.get("cabang") or [], 1))
     pilih = lambda v: "checked" if str(d.get("topologi")) == str(v) else ""  # noqa: E731
     isi = f"""<div class="kepala">{_eyebrow(3)}
 <h1 class="judul">Cabang &amp; Topologi</h1>
@@ -1599,8 +1624,9 @@ berada di toko.</p>
 
 <div id="bagian-banyak" style="display:none">
 <h2>Daftar cabang ({len(d.get("cabang") or [])} terdaftar)</h2>
-<p class="petunjuk">Tambahkan cabang baru di sini; setiap cabang butuh IP LAN box
-(dibuka HP karyawan) dan IP Tailscale box (dipakai pusat mengenali lokasi).</p>
+<p class="petunjuk">Baris bertanda <b>PUSAT · server ini</b> adalah box tempat aplikasi
+ini berjalan (toko pusat). Baris lain adalah cabang. Setiap cabang butuh IP LAN
+box (dibuka HP karyawan) dan IP Tailscale box (dipakai pusat mengenali lokasi).</p>
 <div class="tabel-wrap" id="tabel-cabang"><table class="tabel">
 <thead><tr><th>Kode</th><th>Nama</th><th class="kolom-lan">IP LAN box</th>
 <th>IP Tailscale box</th><th>CIDR WiFi tambahan</th><th></th></tr></thead>
@@ -1975,7 +2001,10 @@ def _halaman_terpasang(request: Request) -> HTMLResponse:
             kelas_toko = "pil ok" if status_toko == "aktif" else "pil"
             baris_toko.append(
                 f'<tr><td data-label="Kode">{e(s.get("shop_code") or "-")}</td>'
-                f'<td data-label="Nama">{e(s.get("shop_name") or "-")}</td>'
+                f'<td data-label="Nama">{e(s.get("shop_name") or "-")}'
+                + (' <span class="pil ok">PUSAT</span>'
+                   if str(s.get("shop_code") or "").upper() == _kode_pusat(shops)
+                   else '') + '</td>'
                 f'<td data-label="Status"><span class="{kelas_toko}">{status_toko}</span></td>'
                 f'<td data-label="IP ranges">{e(s.get("ip_ranges") or "-")}</td>'
                 f'<td data-label="Agent URL">{e(s.get("agent_url") or "-")}</td></tr>')
@@ -2729,8 +2758,9 @@ Pilih bagian yang ingin diperiksa atau diperbaiki.</p></div>{_flash(request)}
   f"Channel <b>{e(sensor(channel, 4, 3) if channel else 'belum diisi')}</b> · "
   f"mode uji <b>{'AKTIF' if _env_get('TEST_MODE', '0') in ('1','true','yes','on') else 'nonaktif'}</b>")}
 {_kartu_atur(3, "🏬", "Toko &amp; cabang",
-  (f"{len(aktif)} cabang aktif dari {len(shops)} terdaftar"
-   + (" · " + ", ".join(e(str(x.get('shop_code'))) for x in aktif) if aktif else ""))
+  (f"Pusat <b>{e(_kode_pusat(shops) or '-')}</b> (server ini) · "
+   f"{max(0, len(aktif) - 1)} cabang aktif dari {len(shops)} toko terdaftar"
+   + (" — " + ", ".join(e(str(x.get('shop_code'))) for x in aktif) if aktif else ""))
   + "<br>Tambah cabang, atur IP LAN box dan IP Tailscale box.")}
 {_kartu_atur(4, "⏰", "Jam kerja &amp; bonus",
   f"Cutoff Sen–Sab <b>{e(jam('cutoff_wd'))}</b> · Minggu <b>{e(jam('cutoff_sun'))}</b><br>"
