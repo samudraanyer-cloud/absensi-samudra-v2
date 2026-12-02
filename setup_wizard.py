@@ -2500,10 +2500,12 @@ async def setup_status_json(request: Request):
 
 @router.get("/setup/skrip-pantau")
 async def setup_skrip_pantau(request: Request):
-    """Skrip untuk box cabang, dengan kunci publik pusat sudah disisipkan."""
-    tolak = _tolak_akses(request)
-    if tolak:
-        return tolak
+    """Skrip untuk box cabang, dengan kunci publik pusat sudah disisipkan.
+
+    Sengaja TIDAK memerlukan sesi: box cabang baru menjalankannya lewat curl
+    sebelum punya login apa pun. Isinya hanya skrip + kunci PUBLIK pusat, jadi
+    aman dibagikan; kunci privat tidak pernah keluar dari server.
+    """
     berkas = APP_DIR / "pemasangan-pantau.sh"
     if not berkas.exists():
         return Response("pemasangan-pantau.sh tidak ditemukan di folder aplikasi.\n",
@@ -2604,9 +2606,10 @@ async def setup_uji_ssh(request: Request):
 
 @router.get("/setup/skrip-cabang")
 async def setup_skrip_cabang(request: Request):
-    tolak = _tolak_akses(request)
-    if tolak:
-        return tolak
+    """Skrip pemasangan box cabang (tanpa sesi, untuk dijalankan via curl).
+
+    Isinya perintah pemasangan agen; tidak memuat token atau sandi.
+    """
     berkas = APP_DIR / "pemasangan-cabang.sh"
     if not berkas.exists():
         return Response("Skrip pemasangan-cabang.sh tidak ditemukan di folder aplikasi.\n",
