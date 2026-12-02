@@ -13,3 +13,7 @@ slips/
 laporan/
 channel-tertahan.log
 *.log
+
+# log backup lokal (berisi IP jaringan), bukan bagian aplikasi
+backup_riwayat.txt
+_adm.py
