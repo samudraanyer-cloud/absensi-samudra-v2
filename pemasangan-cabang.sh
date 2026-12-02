@@ -41,6 +41,12 @@ if [ -z "$KODE" ]; then
   echo "${MERAH}Kode toko belum diisi. Contoh: bash $0 TOKO3${NOL}"; exit 1
 fi
 KODE="$(echo "$KODE" | tr '[:lower:]' '[:upper:]')"
+case "$KODE" in
+  TOKO1|PUSAT)
+    echo "PERINGATAN: $KODE biasanya kode toko PUSAT, bukan cabang."
+    echo "Isi dengan kode CABANG (mis. TOKO2 / TOKO3) sesuai daftar di wizard."
+    ;;
+esac
 
 echo "${TEBAL}=== Pasang box absensi cabang: $KODE ===${NOL}"
 echo "Server pusat : http://$PUSAT:$PORT"

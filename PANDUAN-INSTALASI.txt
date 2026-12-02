@@ -318,6 +318,10 @@ Lakukan hanya jika memilih topologi Server pusat + box agen.
 Buka tautan yang muncul, login, lalu tailscale ip -4. Catat IP Tailscale box
 cabang, mis. 100.64.1.10.
 
+PENTING: argumen pertama adalah kode CABANG (mis. TOKO2, TOKO3), bukan
+kode toko pusat. Kode cabang harus sudah dibuat di wizard pusat
+Langkah 3 (tambah cabang) supaya absen dari cabang itu dikenali.
+
 7.2 Jalankan skrip dari wizard pusat
 
 Di wizard pusat Langkah 3, klik Unduh skrip atau salin perintahnya. Di box

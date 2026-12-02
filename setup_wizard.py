@@ -1250,6 +1250,16 @@ JS = r"""
         if(j.ok){tulis('✅ '+j.pesan,true);}else{tulis('❌ '+(j.pesan||'gagal'),false);}
       }catch(e){tulis('❌ gagal: '+e,false);}
     },
+    perintahCabang:function(btn){
+      var tr=btn.closest('tr'), kotak=tr?tr.querySelector('.hasil'):null;
+      var inp=tr?tr.querySelector('[name=cabang_kode]'):null;
+      var kode=(inp&&inp.value||'').trim().toUpperCase();
+      if(!kode){if(kotak){kotak.textContent='Isi Kode cabang dulu.';kotak.className='hasil kecil bad';}return;}
+      var cmd='curl -fsSL '+location.origin+'/setup/skrip-cabang -o pemasangan-cabang.sh && bash pemasangan-cabang.sh '+kode+' '+location.hostname;
+      if(kotak){kotak.textContent=cmd;kotak.className='hasil kecil'}
+      if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(cmd).then(function(){
+        if(kotak){kotak.textContent=cmd+'  (tersalin)';}},function(){});}
+    },
     ujiAbsen:async function(btn){
       var tr=btn.closest('tr'), kotak=tr?tr.querySelector('.hasil'):null;
       var ip=(btn.dataset.ip||'').trim();
@@ -1576,6 +1586,7 @@ placeholder="192.168.1.0/24"></td>
  data-alt="{e(row.get('ip_lan') or '')}" onclick="WIZ.ujiBaris(this)">🔌 Uji SSH</button>
 <button type="button" class="mini uji-absen" data-ip="{e(row.get('ip_lan') or row.get('ip_ts') or '')}"
  onclick="WIZ.ujiAbsen(this)">🌐 Uji absen</button>
+<button type="button" class="mini" onclick="WIZ.perintahCabang(this)">📋 Perintah</button>
 {'' if pusat and str(row.get("kode") or "").upper() == pusat else """<button type="button" class="mini bahaya hapus-baris" title="Hapus baris">✕ Hapus</button>"""}
 <div class="hasil kecil" style="margin-top:6px"></div></td>
 </tr>"""
@@ -1590,7 +1601,7 @@ def _form_step3(request: Request, d: dict[str, Any]) -> str:
                   f"-o pantau.sh && bash pantau.sh")
     cmd = (f"curl -fsSL http://{pusat}:{port}/setup/skrip-cabang "
            f"-o pemasangan-cabang.sh && bash pemasangan-cabang.sh "
-           f"{contoh_kode} {pusat}")
+           f"<KODE_CABANG> {pusat}")
     pusat_kode = _kode_pusat(d.get("cabang") or [])
     baris = "".join(_baris_cabang(r, i, pusat_kode)
                     for i, r in enumerate(d.get("cabang") or [], 1))
