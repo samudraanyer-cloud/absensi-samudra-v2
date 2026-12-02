@@ -351,6 +351,9 @@ cabang lewat Tailscale, dan bot bisa menampilkannya saat diminta.
 
 8.1 Pastikan Tailscale tersambung di kedua sisi
 
+IP Tailscale, user SSH, dan sandi tiap box diisi lewat web: dashboard ->
+Panel Admin -> Sistem. Tidak perlu mengedit berkas apa pun.
+
 Di box cabang:
 
     tailscale status
