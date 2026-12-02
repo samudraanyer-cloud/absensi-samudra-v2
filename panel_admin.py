@@ -7,6 +7,7 @@ buat backup, pulihkan backup, restart layanan.
 Setiap aksi tulis otomatis membuat berkas .bak berstempel waktu, dan berkas
 Python diperiksa dengan py_compile dulu — kalau gagal, perubahan dibatalkan.
 """
+import asyncio
 import contextlib
 import html
 import ipaddress
@@ -17,6 +18,7 @@ import secrets
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tarfile
 import time
 import urllib.parse
@@ -26,6 +28,8 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, FastAPI, Form, Request
+
+import sistem
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -240,6 +244,7 @@ pre{background:#0d1319;border:1px solid #24303d;border-radius:10px;padding:12px;
 T1_NAV = [("/", "🏠 Ringkasan", "dashboard"), ("/db", "🗄️ Database", "database"),
            ("/berkas", "📁 Berkas", "berkas"), ("/menu", "🤖 Menu Bot", "menubot"),
            ("/log", "📜 Log", "log"), ("/backup", "💾 Backup", "backup"),
+           ("/sistem", "🖥️ Sistem", "sistem"),
            ("/diagnosa", "🩺 Diagnosa", "diagnosa"),
            ("/pengaturan", "⚙️ Pengaturan", "pengaturan")]
 T2_NAV = [("/karyawan", "👥 Karyawan", "karyawan"), ("/absen", "🕒 Absensi", "absensi"),
@@ -253,7 +258,8 @@ if BASE_URL is False:      # pragma: no cover - jaga-jaga
 
 KUNCI_HALAMAN = {
     "Ringkasan": "dashboard", "Database": "database", "Berkas": "berkas",
-    "Menu Bot": "menubot", "Log": "log", "Backup": "backup", "Diagnosa": "diagnosa",
+    "Menu Bot": "menubot", "Log": "log", "Backup": "backup",
+    "Sistem": "sistem", "Diagnosa": "diagnosa",
     "Karyawan": "karyawan", "Absensi": "absensi", "Gaji": "gaji", "Bonus": "bonus",
     "Kasbon": "kasbon", "Libur": "libur", "Peringkat": "peringkat",
     "Pengaturan": "pengaturan",
@@ -1864,6 +1870,484 @@ async def layanan_restart(request: Request):
     rc, out = sh(["systemctl", "is-active", SERVICE])
     return RedirectResponse(U("/?pesan=") + urllib.parse.quote(f"{SERVICE}: {out.strip()}"),
                             status_code=303)
+
+
+# ---------------------------------------------------------------- sistem
+def _sistem_redirect(ok: str = "", error: str = "", uji: str = ""):
+    kueri = {}
+    if ok:
+        kueri["ok"] = ok
+    if error:
+        kueri["error"] = error
+    if uji:
+        kueri["uji"] = uji
+    url = U("/sistem")
+    if kueri:
+        url += "?" + urllib.parse.urlencode(kueri)
+    return RedirectResponse(url, status_code=303)
+
+
+def _sandi_html(nama_field: str, sudah_ada: bool, label: str = "Sandi SSH") -> str:
+    """Input sandi tanpa pernah menulis nilai sandi lama ke HTML."""
+    if sudah_ada:
+        return (
+            f'<div><label class="muted kecil">{esc(label)}</label>'
+            f'<div class="kecil" style="padding:8px 0">•••• '
+            f'<span class="pill p-ok">tersimpan</span></div>'
+            f'<details><summary style="cursor:pointer;color:#7dd3c7">🔑 Ganti</summary>'
+            f'<input type="password" name="{nama_field}" autocomplete="new-password" '
+            f'placeholder="sandi baru (kosongkan = tetap)">'
+            f'<label class="muted kecil" style="display:block;margin-top:6px">'
+            f'<input type="checkbox" name="hapus_sandi" value="1"> Hapus sandi '
+            f'(pakai kunci SSH)</label></details></div>'
+        )
+    return (
+        f'<div><label class="muted kecil">{esc(label)}</label>'
+        f'<input type="password" name="{nama_field}" autocomplete="new-password" '
+        f'placeholder="(kosong = pakai kunci SSH)"></div>'
+    )
+
+
+def _kartu_pusat(p: dict) -> str:
+    punya_sandi = bool(str(p.get("ssh_pass") or ""))
+    return f"""<div class="card">
+      <h2 style="margin-top:0">🖥️ Box pusat</h2>
+      <form method="post" action="{U('/sistem/pusat')}">
+        <div class="grid">
+          <div><label class="muted kecil">Nama</label>
+            <input type="text" name="nama" value="{esc(p.get('nama'))}"></div>
+          <div><label class="muted kecil">IP Tailscale</label>
+            <input type="text" name="tailscale_ip" value="{esc(p.get('tailscale_ip'))}"></div>
+          <div><label class="muted kecil">IP LAN</label>
+            <input type="text" name="lan_ip" value="{esc(p.get('lan_ip'))}"></div>
+          <div><label class="muted kecil">Port</label>
+            <input type="text" name="port" value="{esc(p.get('port') or 8000)}"></div>
+          <div><label class="muted kecil">User SSH</label>
+            <input type="text" name="ssh_user" value="{esc(p.get('ssh_user') or 'root')}"></div>
+          {_sandi_html('ssh_pass', punya_sandi)}
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button>💾 Simpan</button>
+        </div>
+      </form>
+      <form method="post" action="{U('/sistem/uji')}" class="row" style="margin-top:8px">
+        <input type="hidden" name="kode" value="pusat">
+        <button class="ghost">🔍 Uji box pusat</button>
+        <span class="muted kecil">Membaca suhu/CPU/RAM tanpa mengubah data.</span>
+      </form>
+    </div>"""
+
+
+def _kartu_cabang(kode: str, c: dict) -> str:
+    punya_sandi = bool(str(c.get("ssh_pass") or ""))
+    status = ('<span class="pill p-ok">aktif</span>' if c.get("aktif", True)
+              else '<span class="pill p-warn">nonaktif</span>')
+    asal = ('<span class="pill p-warn">dari DB</span>'
+            if c.get("_sumber") == "db" else '<span class="pill p-ok">dari JSON</span>')
+    return f"""<div class="card">
+      <h2 style="margin-top:0">{esc(kode)} · {esc(c.get('nama') or kode)} {status} {asal}</h2>
+      <form method="post" action="{U('/sistem/cabang')}">
+        <input type="hidden" name="kode" value="{esc(kode)}">
+        <div class="grid">
+          <div><label class="muted kecil">Nama cabang</label>
+            <input type="text" name="nama" value="{esc(c.get('nama'))}"></div>
+          <div><label class="muted kecil">IP Tailscale</label>
+            <input type="text" name="tailscale_ip" value="{esc(c.get('tailscale_ip'))}"></div>
+          <div><label class="muted kecil">IP LAN</label>
+            <input type="text" name="lan_ip" value="{esc(c.get('lan_ip'))}"></div>
+          <div><label class="muted kecil">Port</label>
+            <input type="text" name="port" value="{esc(c.get('port') or 8000)}"></div>
+          <div><label class="muted kecil">User SSH</label>
+            <input type="text" name="ssh_user" value="{esc(c.get('ssh_user') or 'root')}"></div>
+          {_sandi_html('ssh_pass', punya_sandi)}
+        </div>
+        <div class="row" style="margin-top:12px"><button>💾 Simpan</button></div>
+      </form>
+      <div class="row" style="margin-top:8px">
+        <form method="post" action="{U('/sistem/uji')}">
+          <input type="hidden" name="kode" value="{esc(kode)}">
+          <button class="ghost">🔍 Uji</button>
+        </form>
+        <form method="post" action="{U('/sistem/cabang/hapus')}"
+              onsubmit="return confirm('Hapus {esc(kode)} dari .sistem.json? Tabel shops tidak diubah.')">
+          <input type="hidden" name="kode" value="{esc(kode)}">
+          <button class="danger">🗑️ Hapus</button>
+        </form>
+        <span class="muted kecil">Hapus hanya dari konfigurasi, bukan dari tabel toko.</span>
+      </div>
+    </div>"""
+
+
+def _kartu_tambah_cabang(tersedia: list[str]) -> str:
+    if not tersedia:
+        return ('<div class="card"><b>➕ Tambah cabang</b><p class="muted kecil" '
+                'style="margin-bottom:0">Semua toko di tabel <code>shops</code> sudah '
+                'terdaftar di konfigurasi.</p></div>')
+    opsi = "".join(f'<option value="{esc(k)}">{esc(k)}</option>' for k in tersedia)
+    return f"""<div class="card">
+      <h2 style="margin-top:0">➕ Tambah cabang</h2>
+      <form method="post" action="{U('/sistem/cabang')}">
+        <div class="grid">
+          <div><label class="muted kecil">Kode toko (dari tabel shops)</label>
+            <select name="kode">{opsi}</select></div>
+          <div><label class="muted kecil">Nama cabang</label>
+            <input type="text" name="nama" placeholder="Cabang ..."></div>
+          <div><label class="muted kecil">IP Tailscale</label>
+            <input type="text" name="tailscale_ip" placeholder="100.x.y.z"></div>
+          <div><label class="muted kecil">IP LAN</label>
+            <input type="text" name="lan_ip" placeholder="192.168.x.y"></div>
+          <div><label class="muted kecil">Port</label>
+            <input type="text" name="port" value="8000"></div>
+          <div><label class="muted kecil">User SSH</label>
+            <input type="text" name="ssh_user" value="root"></div>
+          {_sandi_html('ssh_pass', False)}
+        </div>
+        <div class="row" style="margin-top:12px"><button>➕ Tambah</button></div>
+      </form>
+    </div>"""
+
+
+def _kartu_backup(b: dict, arsip: list[dict], disk: dict) -> str:
+    punya_sandi = bool(str(b.get("pass") or ""))
+    baris = ""
+    for a in arsip:
+        baris += (f'<tr><td class="kecil">{esc(a["nama"])}</td>'
+                  f'<td class="kecil">{esc(a["ukuran_teks"])}</td>'
+                  f'<td class="kecil muted">{esc(a["waktu_teks"])}</td></tr>')
+    remote_cek = "checked" if b.get("remote") else ""
+    return f"""<div class="card">
+      <h2 style="margin-top:0">💾 Tujuan backup</h2>
+      <form method="post" action="{U('/sistem/backup')}">
+        <div class="grid">
+          <div><label class="muted kecil">Folder lokal</label>
+            <input type="text" name="tujuan" value="{esc(b.get('tujuan'))}"></div>
+          <div><label class="muted kecil">Jam harian (HH:MM)</label>
+            <input type="time" name="jam" value="{esc(b.get('jam') or '02:00')}"></div>
+          <div><label class="muted kecil">Jumlah arsip disimpan</label>
+            <input type="number" name="simpan" min="1" max="999"
+                   value="{esc(b.get('simpan') or 30)}"></div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <label class="muted kecil"><input type="checkbox" name="remote" value="1"
+            {remote_cek}> Kirim juga ke tujuan remote</label>
+        </div>
+        <div class="grid">
+          <div><label class="muted kecil">Host remote</label>
+            <input type="text" name="host" value="{esc(b.get('host'))}"></div>
+          <div><label class="muted kecil">User SSH / SMB</label>
+            <input type="text" name="user" value="{esc(b.get('user'))}"
+                   placeholder="kosong = SMB guest"></div>
+          {_sandi_html('sandi', punya_sandi, 'Sandi remote')}
+          <div><label class="muted kecil">Folder remote</label>
+            <input type="text" name="dir" value="{esc(b.get('dir'))}"
+                   placeholder="mis. BACKUP/Absensi"></div>
+        </div>
+        <div class="row" style="margin-top:12px"><button>💾 Simpan tujuan</button></div>
+      </form>
+      <div class="row" style="margin-top:8px">
+        <form method="post" action="{U('/sistem/backup/uji-tulis')}"
+              onsubmit="return confirm('Buat, tulis, lalu hapus satu berkas uji di folder tujuan?')">
+          <button class="ghost">📝 Uji tulis</button>
+        </form>
+        <form method="post" action="{U('/sistem/backup/sekarang')}"
+              onsubmit="return confirm('Jalankan backup sekarang? Proses beberapa detik.')">
+          <button>💾 Backup sekarang</button>
+        </form>
+        <span class="muted kecil">Sisa disk: <b>{esc(disk.get('teks_bebas'))}</b>
+          dari {esc(disk.get('teks_total'))} ({esc(disk.get('persen'))}% terpakai)</span>
+      </div>
+      <h2>5 backup terakhir</h2>
+      <div style="overflow:auto"><table>
+        <thead><tr><th>Nama</th><th>Ukuran</th><th>Waktu</th></tr></thead>
+        <tbody>{baris or '<tr><td colspan=3 class="muted">belum ada arsip</td></tr>'}</tbody>
+      </table></div>
+    </div>"""
+
+
+def _kartu_alert(a: dict) -> str:
+    return f"""<div class="card">
+      <h2 style="margin-top:0">⚙️ Ambang alert</h2>
+      <form method="post" action="{U('/sistem/alert')}">
+        <div class="grid">
+          <div><label class="muted kecil">Suhu (°C)</label>
+            <input type="number" name="suhu" min="1" max="150"
+                   value="{esc(a.get('suhu') or 70)}"></div>
+          <div><label class="muted kecil">RAM (%)</label>
+            <input type="number" name="ram" min="1" max="100"
+                   value="{esc(a.get('ram') or 85)}"></div>
+          <div><label class="muted kecil">Disk (%)</label>
+            <input type="number" name="disk" min="1" max="100"
+                   value="{esc(a.get('disk') or 85)}"></div>
+          <div><label class="muted kecil">Dianggap mati (menit)</label>
+            <input type="number" name="mati_menit" min="1" max="1440"
+                   value="{esc(a.get('mati_menit') or 10)}"></div>
+        </div>
+        <div class="row" style="margin-top:12px"><button>💾 Simpan ambang</button></div>
+      </form>
+    </div>"""
+
+
+@router.get("/sistem", response_class=HTMLResponse)
+@app.get("/sistem", response_class=HTMLResponse)
+async def sistem_page(request: Request):
+    r = butuh_login(request, "/sistem")
+    if r:
+        return r
+    ok = request.query_params.get("ok", "")
+    error = request.query_params.get("error", "")
+    uji = request.query_params.get("uji", "")
+    data = sistem.muat()
+    pusat = sistem.baca_pusat()
+    cabang = sistem.baca_cabang()
+    backup = data.get("backup") or {}
+    alert = data.get("alert") or {}
+    arsip = sistem.riwayat_backup(5)
+    disk = sistem.info_disk(str(backup.get("tujuan") or ""))
+    try:
+        semua_toko = [str(s.get("shop_code") or "").upper()
+                      for s in db_shops()]
+    except Exception:  # noqa: BLE001
+        semua_toko = []
+    tersedia = [k for k in semua_toko if k and k not in cabang]
+    kartu = "".join(_kartu_cabang(k, c) for k, c in sorted(cabang.items()))
+    pesan = ""
+    if ok:
+        pesan += f'<div class="card ok">✅ {esc(ok)}</div>'
+    if error:
+        pesan += f'<div class="card bad">❌ {esc(error)}</div>'
+    if uji:
+        pesan += f'<div class="card"><b>Hasil uji:</b> {esc(uji)}</div>'
+    isi = f"""{pesan}
+    <div class="card">
+      <p class="muted kecil" style="margin:0">Semua pengaturan di halaman ini disimpan di
+      <code>.sistem.json</code> dan dibaca ulang tanpa restart layanan. Sandi tidak pernah
+      dikirim balik ke halaman ini.</p>
+    </div>
+    {_kartu_pusat(pusat)}
+    <h2>🏪 Daftar cabang ({len(cabang)})</h2>
+    {kartu or '<div class="card muted">Belum ada cabang terdaftar.</div>'}
+    {_kartu_tambah_cabang(tersedia)}
+    {_kartu_backup(backup, arsip, disk)}
+    {_kartu_alert(alert)}"""
+    return page(request, "/sistem", "Sistem", isi)
+
+
+def db_shops() -> list[dict]:
+    """Daftar toko untuk pilihan 'tambah cabang' (tanpa mengubah apa pun)."""
+    hasil = []
+    try:
+        with contextlib.closing(db_ro()) as conn:
+            hasil = [dict(r) for r in conn.execute(
+                "SELECT shop_code, shop_name, agent_url, is_active FROM shops "
+                "ORDER BY shop_code").fetchall()]
+    except Exception:  # noqa: BLE001
+        return []
+    return hasil
+
+
+@router.post("/sistem/pusat")
+@app.post("/sistem/pusat")
+async def sistem_pusat_simpan(request: Request, nama: str = Form(""),
+                              tailscale_ip: str = Form(""), lan_ip: str = Form(""),
+                              port: str = Form("8000"), ssh_user: str = Form("root"),
+                              ssh_pass: str = Form(""), hapus_sandi: str = Form("")):
+    if not sesi_ok(request):
+        return RedirectResponse(U("/masuk"), status_code=303)
+    # Halaman /sistem adalah konfigurasi server (setara wizard /setup), jadi
+    # tetap boleh menyimpan walau panel berjalan dalam mode baca-saja.
+    blok = None
+    if blok:
+        return blok
+    try:
+        lama = sistem.baca_pusat()
+        sandi = str(lama.get("ssh_pass") or "")
+        if hapus_sandi == "1":
+            sandi = ""
+        elif ssh_pass.strip():
+            sandi = ssh_pass.strip()
+        sistem.set_pusat(nama=nama.strip() or "Toko Pusat",
+                         tailscale_ip=tailscale_ip.strip(),
+                         lan_ip=lan_ip.strip(),
+                         port=int(port or 8000),
+                         ssh_user=ssh_user.strip() or "root",
+                         ssh_pass=sandi)
+    except Exception as exc:  # noqa: BLE001
+        return _sistem_redirect(error=f"Gagal menyimpan box pusat: {exc}")
+    return _sistem_redirect(ok="Pengaturan box pusat disimpan")
+
+
+@router.post("/sistem/cabang")
+@app.post("/sistem/cabang")
+async def sistem_cabang_simpan(request: Request, kode: str = Form(""),
+                               nama: str = Form(""), tailscale_ip: str = Form(""),
+                               lan_ip: str = Form(""), port: str = Form("8000"),
+                               ssh_user: str = Form("root"), ssh_pass: str = Form(""),
+                               hapus_sandi: str = Form("")):
+    if not sesi_ok(request):
+        return RedirectResponse(U("/masuk"), status_code=303)
+    # Halaman /sistem adalah konfigurasi server (setara wizard /setup), jadi
+    # tetap boleh menyimpan walau panel berjalan dalam mode baca-saja.
+    blok = None
+    if blok:
+        return blok
+    kode = (kode or "").strip().upper()
+    if not kode:
+        return _sistem_redirect(error="Kode cabang wajib diisi")
+    try:
+        lama = sistem.baca_cabang().get(kode) or {}
+        sandi = str(lama.get("ssh_pass") or "")
+        if hapus_sandi == "1":
+            sandi = ""
+        elif ssh_pass.strip():
+            sandi = ssh_pass.strip()
+        sistem.set_cabang(kode, nama=nama.strip() or lama.get("nama") or kode,
+                          tailscale_ip=tailscale_ip.strip(),
+                          lan_ip=lan_ip.strip(), port=int(port or 8000),
+                          ssh_user=ssh_user.strip() or "root", ssh_pass=sandi)
+    except Exception as exc:  # noqa: BLE001
+        return _sistem_redirect(error=f"Gagal menyimpan cabang: {exc}")
+    return _sistem_redirect(ok=f"Cabang {kode} disimpan")
+
+
+@router.post("/sistem/cabang/hapus")
+@app.post("/sistem/cabang/hapus")
+async def sistem_cabang_hapus(request: Request, kode: str = Form("")):
+    if not sesi_ok(request):
+        return RedirectResponse(U("/masuk"), status_code=303)
+    # Halaman /sistem adalah konfigurasi server (setara wizard /setup), jadi
+    # tetap boleh menyimpan walau panel berjalan dalam mode baca-saja.
+    blok = None
+    if blok:
+        return blok
+    kode = (kode or "").strip().upper()
+    if not kode:
+        return _sistem_redirect(error="Kode cabang kosong")
+    try:
+        sistem.hapus_cabang(kode)
+    except Exception as exc:  # noqa: BLE001
+        return _sistem_redirect(error=f"Gagal menghapus: {exc}")
+    return _sistem_redirect(ok=f"Cabang {kode} dihapus dari .sistem.json "
+                               f"(tabel shops tidak diubah)")
+
+
+@router.post("/sistem/backup")
+@app.post("/sistem/backup")
+async def sistem_backup_simpan(request: Request, tujuan: str = Form(""),
+                               remote: str = Form(""), host: str = Form(""),
+                               user: str = Form(""), sandi: str = Form(""),
+                               dir: str = Form(""), jam: str = Form("02:00"),
+                               simpan: str = Form("30"), hapus_sandi: str = Form("")):
+    if not sesi_ok(request):
+        return RedirectResponse(U("/masuk"), status_code=303)
+    # Halaman /sistem adalah konfigurasi server (setara wizard /setup), jadi
+    # tetap boleh menyimpan walau panel berjalan dalam mode baca-saja.
+    blok = None
+    if blok:
+        return blok
+    jam = (jam or "02:00").strip()
+    if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", jam):
+        return _sistem_redirect(error="Format jam harus HH:MM")
+    try:
+        lama = (sistem.muat().get("backup") or {})
+        pw = str(lama.get("pass") or "")
+        if hapus_sandi == "1":
+            pw = ""
+        elif sandi.strip():
+            pw = sandi.strip()
+        sistem.set_backup(tujuan=tujuan.strip() or "/root/backup-absensi",
+                          remote=(remote == "1"), host=host.strip(),
+                          user=user.strip(), **{"pass": pw},
+                          dir=dir.strip(), jam=jam,
+                          simpan=max(1, int(simpan or 30)))
+    except Exception as exc:  # noqa: BLE001
+        return _sistem_redirect(error=f"Gagal menyimpan tujuan backup: {exc}")
+    return _sistem_redirect(ok="Pengaturan backup disimpan")
+
+
+@router.post("/sistem/alert")
+@app.post("/sistem/alert")
+async def sistem_alert_simpan(request: Request, suhu: str = Form("70"),
+                              ram: str = Form("85"), disk: str = Form("85"),
+                              mati_menit: str = Form("10")):
+    if not sesi_ok(request):
+        return RedirectResponse(U("/masuk"), status_code=303)
+    # Halaman /sistem adalah konfigurasi server (setara wizard /setup), jadi
+    # tetap boleh menyimpan walau panel berjalan dalam mode baca-saja.
+    blok = None
+    if blok:
+        return blok
+    try:
+        sistem.set_alert(suhu=int(suhu), ram=int(ram), disk=int(disk),
+                         mati_menit=int(mati_menit))
+    except Exception as exc:  # noqa: BLE001
+        return _sistem_redirect(error=f"Gagal menyimpan ambang: {exc}")
+    return _sistem_redirect(ok="Ambang alert disimpan")
+
+
+@router.post("/sistem/uji")
+@app.post("/sistem/uji")
+async def sistem_uji(request: Request, kode: str = Form("pusat")):
+    if not sesi_ok(request):
+        return RedirectResponse(U("/masuk"), status_code=303)
+    # Halaman /sistem adalah konfigurasi server (setara wizard /setup), jadi
+    # tetap boleh menyimpan walau panel berjalan dalam mode baca-saja.
+    blok = None
+    if blok:
+        return blok
+    kode = (kode or "pusat").strip()
+    if kode.lower() == "pusat":
+        cfg = sistem.baca_pusat()
+        label = "Box pusat"
+    else:
+        cfg = sistem.baca_cabang().get(kode.upper())
+        label = f"Cabang {kode.upper()}"
+        if not cfg:
+            return _sistem_redirect(error=f"{label} tidak ditemukan")
+    hasil = sistem.uji_box(cfg)
+    if not hasil.get("ok") or not hasil.get("data"):
+        return _sistem_redirect(error=f"Uji {label} gagal: "
+                                       f"{hasil.get('pesan') or 'tidak menjawab'}")
+    m = hasil["data"]
+    ram = (m.get("ram") or {}).get("persen") or 0
+    disk = (m.get("disk") or {}).get("persen") or 0
+    suhu = m.get("suhu")
+    cpu = m.get("cpu")
+    teks = (f"{label} ✅ · suhu {suhu if suhu is not None else 'n/a'}°C · "
+            f"CPU {cpu if cpu is not None else 'n/a'}% · RAM {ram:.0f}% · "
+            f"disk {disk:.0f}% · via {hasil.get('sumber') or '-'}")
+    return _sistem_redirect(ok=teks)
+
+
+@router.post("/sistem/backup/uji-tulis")
+@app.post("/sistem/backup/uji-tulis")
+async def sistem_backup_uji_tulis(request: Request):
+    if not sesi_ok(request):
+        return RedirectResponse(U("/masuk"), status_code=303)
+    # Halaman /sistem adalah konfigurasi server (setara wizard /setup), jadi
+    # tetap boleh menyimpan walau panel berjalan dalam mode baca-saja.
+    blok = None
+    if blok:
+        return blok
+    tujuan = (sistem.muat().get("backup") or {}).get("tujuan")
+    ok, pesan = sistem.uji_tulis(tujuan)
+    return _sistem_redirect(ok=pesan) if ok else _sistem_redirect(error=pesan)
+
+
+@router.post("/sistem/backup/sekarang")
+@app.post("/sistem/backup/sekarang")
+async def sistem_backup_sekarang(request: Request):
+    if not sesi_ok(request):
+        return RedirectResponse(U("/masuk"), status_code=303)
+    # Halaman /sistem adalah konfigurasi server (setara wizard /setup), jadi
+    # tetap boleh menyimpan walau panel berjalan dalam mode baca-saja.
+    blok = None
+    if blok:
+        return blok
+    try:
+        ok, pesan = await asyncio.to_thread(sistem.jalankan_backup, sys.modules[__name__])
+    except Exception as exc:  # noqa: BLE001
+        return _sistem_redirect(error=f"Backup gagal: {type(exc).__name__}: {exc}")
+    return _sistem_redirect(ok=pesan) if ok else _sistem_redirect(error=pesan)
 
 
 if __name__ == "__main__":

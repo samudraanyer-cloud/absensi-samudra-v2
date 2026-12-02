@@ -66,6 +66,23 @@ Buka 🛡️ Panel Admin. Menu yang tersedia:
 - 📈 Laporan / 🏆 Peringkat: Rekap gaji, bonus, kasbon, absen, libur, lembur;
   peringkat terpagi.
 - 🔗 Link Absen: Kelola toko/cabang, kode toko, alamat absen, dan CIDR WiFi.
+- 🖥️ Sistem (menu utama admin): ringkasan semua box (CPU, suhu, koneksi),
+  Server Pusat, Server Cabang, Konektivitas, Backup & DB, Pengaturan Alert,
+  dan Refresh. Admin juga bisa pindah ke Menu Absensi dari situ.
+
+Mengatur server lewat web (tanpa edit berkas). Buka dashboard, masuk, lalu
+🧰 Panel Admin, pilih 🖥️ Sistem. Di situ ada:
+
+- Box pusat: nama, IP Tailscale, IP LAN, port, user SSH, sandi SSH, tombol Uji.
+- Daftar cabang: isi IP Tailscale/IP LAN/user/sandi tiap cabang, tombol Uji,
+  tambah, dan hapus (hanya dari konfigurasi, data absen tidak dihapus).
+- Tujuan backup: folder lokal atau remote (host, user, sandi, folder), jam
+  harian, jumlah arsip disimpan, tombol uji tulis dan Backup sekarang.
+- Ambang alert: suhu, RAM, disk, dan menit dianggap mati.
+
+Semua isian itu tersimpan di .sistem.json (mode 600) dan langsung dipakai bot
+tanpa restart. Halaman ini tetap bisa menyimpan walau panel berjalan baca-saja.
+
 - 🏬 Cabang: daftar cabang + tombol Pantau. Isinya koneksi ke pusat, suhu,
   CPU, RAM, storage, dan IP box cabang. Kalau angka kondisi box kosong,
   pasang kunci pantau di box cabang (lihat PANDUAN-INSTALASI.txt Langkah 8).

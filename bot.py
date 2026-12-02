@@ -1,7 +1,9 @@
 import load_env  # noqa: F401
 import asyncio
+import html as _html
 import os
 import json
+import re
 import subprocess
 import time as _jam_sistem
 from types import SimpleNamespace
@@ -23,6 +25,7 @@ from aiogram.types import (
 import database as db
 import laporan as lap
 import slip_pdf
+import sistem
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "ISI_BOT_TOKEN_ANDA")
 CHANNEL_ID = int(os.getenv("CHANNEL_ID") or "0")
@@ -111,6 +114,8 @@ class AdminStates(StatesGroup):
     # Peringkat: rentang custom bonus (ketik tgl-bulan-tahun)
     rank_bonus_rentang_mulai = State()
     rank_bonus_rentang_selesai = State()
+    # Monitoring: ubah ambang alert lewat pesan "suhu=70, ram=85, ..."
+    waiting_alert = State()
 
 
 def fmt_rp(val: int | float | None) -> str:
@@ -375,6 +380,12 @@ async def show_home(target: Message | CallbackQuery, state: FSMContext) -> None:
         await _render(target, text, kb)
         return
 
+    if emp.get("role") == "admin":
+        # Admin langsung melihat ringkasan monitoring server + tombol 2 kolom.
+        await state.clear()
+        await _render(target, _mon_ringkasan(), _kb_mon_utama())
+        return
+
     text = (
         "<b>🏠 Absensi Samudra</b>\n"
         f"{GARIS}\n"
@@ -440,6 +451,12 @@ async def cmd_start_deep(message: Message, command: CommandObject, state: FSMCon
 
 @router.message(CommandStart())
 async def cmd_start(message: Message, state: FSMContext) -> None:
+    await show_home(message, state)
+
+
+@router.message(Command("menu"))
+async def cmd_menu(message: Message, state: FSMContext) -> None:
+    """/menu -- ringkasan monitoring untuk admin, menu biasa untuk karyawan."""
     await show_home(message, state)
 
 
@@ -8984,6 +9001,661 @@ def _teks_rekap_channel(work_date: str) -> str:
     L.append(f"<i>OnTime</i> = absen sebelum jam {d['cutoff'][:5]}; "
              "<i>GerCep</i> = bonus 3 yang paling pagi 🏁")
     return "\n".join(L)
+
+
+# ================== MONITORING SERVER & JARINGAN (prefix mon:) ==================
+# Prefix mon: sengaja dipisah dari sys: yang sudah dipakai menu Sistem lama.
+_MON_RESTART: dict[int, tuple[str, float]] = {}
+_MON_BACKUP_MENUNGGU: dict[int, float] = {}
+_MON_BACKUP_SIBUK: dict[int, float] = {}
+
+
+def _mon_ambang() -> dict:
+    try:
+        return sistem.ambang()
+    except Exception:  # noqa: BLE001
+        return {"suhu": 70, "ram": 85, "disk": 85, "mati_menit": 10}
+
+
+def _mon_nama_pusat(p: dict | None = None) -> str:
+    p = p if p is not None else sistem.baca_pusat()
+    return str((p or {}).get("nama") or "Toko Pusat")
+
+
+def _mon_label_pusat(p: dict | None = None) -> str:
+    nama = _mon_nama_pusat(p)
+    return nama if "pusat" in nama.lower() else f"{nama} (Pusat)"
+
+
+def _mon_status(m: dict | None, a: dict) -> tuple[str, str, str]:
+    """(emoji, status, keterangan ringkas) untuk satu metrik box."""
+    if not m:
+        return "🔴", "Koneksi Terputus!", ""
+    suhu = m.get("suhu")
+    cpu = m.get("cpu")
+    ram = (m.get("ram") or {}).get("persen") or 0.0
+    disk = (m.get("disk") or {}).get("persen") or 0.0
+    batas_suhu = float(a.get("suhu") or 70)
+    batas_ram = float(a.get("ram") or 85)
+    batas_disk = float(a.get("disk") or 85)
+    warning = ((suhu is not None and float(suhu) > batas_suhu)
+               or float(ram) > batas_ram or float(disk) > batas_disk)
+    emoji, status = ("🟡", "Perlu Dicek") if warning else ("🟢", "Normal")
+    if cpu is None and suhu is None:
+        ket = "CPU n/a | suhu n/a"
+    elif cpu is None:
+        ket = f"suhu {float(suhu):.0f}°C"
+    elif suhu is None:
+        ket = f"CPU {float(cpu):.0f}% | suhu n/a"
+    else:
+        ket = f"CPU {float(cpu):.0f}% | {float(suhu):.0f}°C"
+    return emoji, status, ket
+
+
+def _mon_baris_backup() -> str:
+    arsip = sistem.riwayat_backup(1)
+    log = sistem.hasil_backup_terakhir()
+    if log and not log.get("ok"):
+        waktu_arsip = arsip[0]["waktu"] if arsip else None
+        if not waktu_arsip or log.get("waktu_dt") >= waktu_arsip:
+            return "🔄 Backup Terakhir: 🔴 Gagal"
+    if not arsip:
+        return "🔄 Backup Terakhir: 🔴 Belum Ada"
+    waktu = arsip[0]["waktu"]
+    umur = (db.now_wib().replace(tzinfo=None) - waktu).total_seconds()
+    jam = waktu.strftime("%H:%M")
+    if umur < 86400:
+        return f"🔄 Backup Terakhir: 🟢 Sukses ({jam} WIB)"
+    return f"🔄 Backup Terakhir: 🟡 Terlambat ({jam} WIB)"
+
+
+def _mon_ringkasan() -> str:
+    a = _mon_ambang()
+    baris = ["📊 MONITORING SERVER & JARINGAN",
+             f"Update: {db.now_wib().strftime('%H:%M')} WIB", ""]
+    try:
+        m_pusat = status_json()
+    except Exception:  # noqa: BLE001
+        m_pusat = None
+    emoji, status, ket = _mon_status(m_pusat, a)
+    label = _mon_label_pusat()
+    baris.append(f"{emoji} {label}: {status}" + (f" ({ket})" if ket else ""))
+    try:
+        cabang = sistem.baca_cabang()
+    except Exception:  # noqa: BLE001
+        cabang = {}
+    for kode, cfg in sorted(cabang.items()):
+        nama = str(cfg.get("nama") or kode)
+        try:
+            uji = sistem.uji_box(cfg)
+        except Exception:  # noqa: BLE001
+            uji = {"ok": False, "data": None}
+        emoji, status, ket = _mon_status(uji.get("data") if uji.get("ok") else None, a)
+        if not uji.get("ok"):
+            baris.append(f"🔴 {nama}: Koneksi Terputus!")
+        else:
+            baris.append(f"{emoji} {nama}: {status}" + (f" ({ket})" if ket else ""))
+    baris.append(_mon_baris_backup())
+    return "\n".join(baris)
+
+
+def _kb_mon_utama() -> InlineKeyboardMarkup:
+    label = _pendek(_mon_nama_pusat(), 18)
+    kb = kb_dua_kolom([
+        (f"🖥 Server {label}", "mon:pusat", "🏪 Server Cabang", "mon:cabang"),
+        ("🌐 Konektivitas", "mon:net", "💾 Backup & DB", "mon:backup"),
+        ("⚙️ Pengaturan Alert", "mon:alert", "🔄 Refresh", "mon:refresh"),
+    ])
+    kb.inline_keyboard.append([
+        InlineKeyboardButton(text="🛡️ Panel Admin", callback_data="admin:home"),
+        InlineKeyboardButton(text="🏠 Menu Absensi", callback_data="mon:menu_karyawan"),
+    ])
+    return kb
+
+
+def _kb_mon_detail(target: str) -> InlineKeyboardMarkup:
+    kembali = "mon:refresh" if target == "pusat" else "mon:cabang"
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="🔄 Refresh Data", callback_data=f"mon:{'pusat' if target == 'pusat' else 'srv:' + target}"),
+            InlineKeyboardButton(text="📜 Cek Log Error", callback_data=f"mon:log:{target}"),
+        ],
+        [InlineKeyboardButton(text="🔁 Restart Service", callback_data=f"mon:restart:{target}")],
+        [InlineKeyboardButton(text="🔙 Kembali", callback_data=kembali)],
+    ])
+
+
+def _mon_kartu_ip(m: dict) -> str:
+    rows = ""
+    for x in (m.get("ip") or []):
+        rows += (f"  {str(x.get('jenis') or '-'):<10} <code>{x.get('ip')}</code>"
+                 f" {'🟢' if x.get('aktif') else '⚪'}\n")
+    return rows or "  <i>tidak terdeteksi</i>\n"
+
+
+def _mon_detail_teks(nama: str, m: dict | None, alamat: str,
+                     tambahan: str = "") -> str:
+    if not m:
+        return (f"<b>{nama}</b>\n{GARIS}\n"
+                f"Alamat : <code>{alamat}</code>\n"
+                "Status : 🔴 koneksi terputus\n\n"
+                "<i>Box tidak menjawab. Cek listrik, WiFi, dan Tailscale.</i>")
+    ram, disk = m.get("ram") or {}, m.get("disk") or {}
+    suhu = m.get("suhu")
+    cpu = m.get("cpu")
+    suhu_teks = f"{float(suhu):.1f}°C" if suhu is not None else "n/a"
+    cpu_teks = f"{float(cpu):.0f}%" if cpu is not None else "n/a"
+    return (
+        f"<b>🖥️ {_pendek(nama, 40)}</b>\n"
+        f"{GARIS}\n"
+        f"Alamat   : <code>{alamat}</code>\n"
+        f"Perangkat: {_pendek(str(m.get('model') or '-'), 34)} · "
+        f"{m.get('n_cpu', '-')} core\n"
+        f"Uptime   : <b>{m.get('uptime', '-')}</b>\n"
+        f"Suhu     : <b>{suhu_teks}</b>\n"
+        f"CPU      : <b>{cpu_teks}</b> {_bar(float(cpu or 0), 8)}\n"
+        f"RAM      : <b>{(ram.get('persen') or 0):.0f}%</b>\n"
+        f"Disk     : <b>{(disk.get('persen') or 0):.0f}%</b>\n"
+        f"IP       :\n{_mon_kartu_ip(m)}"
+        + (f"\n{tambahan}\n" if tambahan else "")
+        + f"\n<i>Dibaca {db.now_wib().strftime('%H:%M:%S')} WIB · data tidak diubah</i>"
+    )
+
+
+def _mon_metrik_branch(kode: str) -> tuple[dict | None, dict | None, str]:
+    cfg = sistem.baca_cabang().get(str(kode or "").upper())
+    if not cfg:
+        return None, None, ""
+    uji = sistem.uji_box(cfg)
+    return cfg, (uji.get("data") if uji.get("ok") else None), str(uji.get("pesan") or "")
+
+
+@router.callback_query(F.data == "mon:refresh")
+async def cb_mon_refresh(cb: CallbackQuery, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(cb):
+        return
+    await state.clear()
+    await _jawab(cb, "Memuat data…")
+    await _render(cb, _mon_ringkasan(), _kb_mon_utama())
+
+
+@router.callback_query(F.data == "mon:menu_karyawan")
+async def cb_mon_menu_karyawan(cb: CallbackQuery, state: FSMContext) -> None:
+    """Menu harian (absen/bonus/libur) — admin tetap bisa absen seperti karyawan."""
+    if not await _get_admin_or_notify(cb):
+        return
+    await state.clear()
+    emp = db.get_employee_by_tg(cb.from_user.id)
+    if not emp:
+        await _render(cb, teks_sambutan(), kb_back("home"))
+        return
+    teks = (
+        "<b>🏠 Absensi Samudra</b>\n"
+        f"{GARIS}\n"
+        f"Nama  : <b>{emp['full_name']}</b>\n"
+        f"ID    : <code>{emp['emp_id']}</code>\n"
+        f"Bonus : <b>{fmt_rp(emp['bonus_balance']).lstrip('+')}</b>\n\n"
+        "<b>Cara absen</b>\n"
+        "1. Tekan <b>📍 Absen</b>.\n"
+        "2. Pilih toko tempat Anda berada.\n"
+        "3. Absen sah hanya dari <b>WiFi toko</b> itu.\n\n"
+        "Pilih menu:"
+    )
+    await _render(cb, teks, kb_main(emp))
+
+
+@router.callback_query(F.data == "mon:menu")
+async def cb_mon_menu(cb: CallbackQuery, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(cb):
+        return
+    await state.clear()
+    emp = db.get_employee_by_tg(cb.from_user.id) or {}
+    text = (
+        "<b>🏠 Absensi Samudra</b>\n"
+        f"{GARIS}\n"
+        f"Nama  : <b>{emp.get('full_name', '-')}</b>\n"
+        f"ID    : <code>{emp.get('emp_id', '-')}</code>\n"
+        f"Bonus : <b>{fmt_rp(emp.get('bonus_balance')).lstrip('+')}</b>\n\n"
+        "Pilih menu:"
+    )
+    await _render(cb, text, kb_main(emp))
+
+
+@router.callback_query(F.data == "mon:pusat")
+async def cb_mon_pusat(cb: CallbackQuery, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(cb):
+        return
+    await state.clear()
+    try:
+        m = status_json()
+    except Exception:  # noqa: BLE001
+        m = None
+    i = _info_layanan()
+    layanan = (f"Layanan : {'🟢 aktif' if i.get('aktif') else '🔴 mati'} · "
+               f"uptime {i.get('uptime', '-')} · memori {i.get('memori', '-')} · "
+               f"versi {i.get('versi', '-')}")
+    p = sistem.baca_pusat()
+    alamat = f"{sistem.ip_efektif(p) or 'lokal'}:{p.get('port') or 8000}"
+    await _render(cb, _mon_detail_teks(_mon_label_pusat(p), m, alamat, layanan),
+                  _kb_mon_detail("pusat"))
+
+
+@router.callback_query(F.data == "mon:cabang")
+async def cb_mon_cabang(cb: CallbackQuery, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(cb):
+        return
+    await state.clear()
+    daftar = sistem.baca_cabang()
+    if not daftar:
+        await _render(cb, "<b>🏪 Server Cabang</b>\n\n"
+                          "<i>Belum ada cabang. Tambahkan lewat panel web "
+                          "/panel/sistem.</i>", _kb_mon_utama())
+        return
+    rows = [[InlineKeyboardButton(
+        text=f"🏪 {d.get('nama') or kode} ({kode})"[:60],
+        callback_data=f"mon:srv:{kode}")] for kode, d in sorted(daftar.items())]
+    rows.append([InlineKeyboardButton(text="🔙 Kembali", callback_data="mon:refresh")])
+    await _render(cb, f"<b>🏪 Server Cabang</b>\n{GARIS}\n"
+                      "Pilih box cabang yang ingin dilihat:",
+                  InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@router.callback_query(F.data.startswith("mon:srv:"))
+async def cb_mon_srv(cb: CallbackQuery, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(cb):
+        return
+    await state.clear()
+    kode = cb.data.split(":", 2)[2].upper()
+    cfg, m, pesan = _mon_metrik_branch(kode)
+    if not cfg:
+        await _jawab(cb, "Cabang tidak ditemukan.", True)
+        return
+    await _jawab(cb, "Membaca box cabang…")
+    alamat = f"{sistem.ip_efektif(cfg)}:{cfg.get('port') or 8000}"
+    tambahan = f"Kode   : {kode}"
+    if pesan:
+        tambahan += f"\nCatatan: {pesan}"
+    await _render(cb, _mon_detail_teks(str(cfg.get("nama") or kode), m, alamat,
+                                       tambahan), _kb_mon_detail(kode))
+
+
+def _mon_target_cfg(target: str) -> tuple[dict | None, str]:
+    target = (target or "").strip()
+    if target.lower() == "pusat":
+        return sistem.baca_pusat(), "pusat"
+    cfg = sistem.baca_cabang().get(target.upper())
+    return cfg, target.upper()
+
+
+@router.callback_query(F.data.startswith("mon:log:"))
+async def cb_mon_log(cb: CallbackQuery, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(cb):
+        return
+    await state.clear()
+    target = cb.data.split(":", 2)[2]
+    cfg, kode = _mon_target_cfg(target)
+    if not cfg:
+        await _jawab(cb, "Box tidak ditemukan.", True)
+        return
+    await _jawab(cb, "Membaca log…")
+    perintah = "journalctl -u absensi-v2 -p err -n 15 --no-pager"
+    if kode == "pusat":
+        try:
+            p = subprocess.run(perintah.split(), capture_output=True, text=True,
+                               timeout=10)
+            keluaran = ((p.stdout or "") + (p.stderr or "")).strip()
+        except Exception as exc:  # noqa: BLE001
+            keluaran = f"{type(exc).__name__}: {exc}"
+    else:
+        ok, out, err = await asyncio.to_thread(
+            sistem.ssh_eksekusi, sistem.ip_efektif(cfg),
+            cfg.get("ssh_user") or "root", cfg.get("ssh_pass") or "",
+            perintah + " 2>&1", 10)
+        keluaran = (out if ok else (err or out)).strip()
+    isi = _html.escape(keluaran or "(tidak ada baris error)")
+    asal = "pusat" if kode == "pusat" else f"cabang {kode}"
+    kembali = "mon:pusat" if kode == "pusat" else f"mon:srv:{kode}"
+    await _render(
+        cb,
+        f"<b>📜 Log Error — {asal}</b>\n{GARIS}\n"
+        f"<pre>{isi}</pre>\n"
+        f"<i>15 baris terakhir · hanya baca</i>",
+        InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔄 Muat Ulang", callback_data=f"mon:log:{kode}")],
+            [InlineKeyboardButton(text="🔙 Kembali", callback_data=kembali)],
+        ]))
+
+
+@router.callback_query(F.data.startswith("mon:restart_ok:"))
+async def cb_mon_restart_ok(cb: CallbackQuery, state: FSMContext) -> None:
+    adm = await _get_admin_or_notify(cb)
+    if not adm:
+        return
+    target = cb.data.split(":", 2)[2]
+    tiket = _MON_RESTART.pop(cb.from_user.id, None)
+    if not tiket or tiket[0] != target or _mono() - tiket[1] > 60:
+        await _render(cb, "⏱️ Konfirmasi kedaluwarsa. Silakan ulangi.\n\n"
+                          + _mon_ringkasan(), _kb_mon_utama())
+        return
+    cfg, kode = _mon_target_cfg(target)
+    if not cfg:
+        await _jawab(cb, "Box tidak ditemukan.", True)
+        return
+    nama = _mon_nama_pusat(cfg) if kode == "pusat" else (cfg.get("nama") or kode)
+    await _render(cb, f"<b>🔁 Merestart layanan di {nama}…</b>\n\n"
+                      "Bot akan menyala kembali dalam ±10 detik.",
+                  _kb_mon_utama())
+    if kode == "pusat":
+        subprocess.Popen(["systemctl", "restart", SERVICE_NAME],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    else:
+        await asyncio.to_thread(
+            sistem.ssh_eksekusi, sistem.ip_efektif(cfg),
+            cfg.get("ssh_user") or "root", cfg.get("ssh_pass") or "",
+            "systemctl restart absensi-v2 || systemctl restart shop-agent", 20)
+
+
+@router.callback_query(F.data.startswith("mon:restart_batal:"))
+async def cb_mon_restart_batal(cb: CallbackQuery, state: FSMContext) -> None:
+    _MON_RESTART.pop(cb.from_user.id, None)
+    target = cb.data.split(":", 2)[2]
+    if target.lower() == "pusat":
+        await cb_mon_pusat(cb, state)
+    else:
+        await cb_mon_srv(cb, state)
+
+
+@router.callback_query(F.data.startswith("mon:restart:"))
+async def cb_mon_restart(cb: CallbackQuery, state: FSMContext) -> None:
+    adm = await _get_admin_or_notify(cb)
+    if not adm:
+        return
+    await state.clear()
+    target = cb.data.split(":", 2)[2]
+    cfg, kode = _mon_target_cfg(target)
+    if not cfg:
+        await _jawab(cb, "Box tidak ditemukan.", True)
+        return
+    nama = _mon_nama_pusat(cfg) if kode == "pusat" else (cfg.get("nama") or kode)
+    _MON_RESTART[cb.from_user.id] = (target, _mono())
+    await _render(
+        cb,
+        f"<b>🔁 Restart Service — {nama}</b>\n{GARIS}\n"
+        "Layanan absensi akan dimuat ulang:\n"
+        "• Bot berhenti ±5-10 detik\n"
+        "• Absen & dashboard tidak tersedia sementara\n"
+        "• Data tidak terpengaruh\n\nLanjutkan?",
+        InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="✅ Ya, restart sekarang",
+                                  callback_data=f"mon:restart_ok:{target}")],
+            [InlineKeyboardButton(text="❌ Batal",
+                                  callback_data=f"mon:restart_batal:{target}")],
+        ]))
+
+
+def _mon_tailscale_status(ringkas: bool = True) -> str:
+    try:
+        p = subprocess.run(["tailscale", "status"] + (["--peers=false"] if ringkas else []),
+                           capture_output=True, text=True, timeout=6)
+        keluaran = ((p.stdout or "") + (p.stderr or "")).strip()
+        if p.returncode != 0:
+            return f"🔴 {keluaran or 'tailscale tidak menjawab'}"
+        baris = keluaran.splitlines()
+        return "\n".join(baris[:8]) if baris else "🟡 belum terhubung"
+    except FileNotFoundError:
+        return "🔴 tailscale belum terpasang"
+    except Exception as exc:  # noqa: BLE001
+        return f"🔴 {type(exc).__name__}: {exc}"
+
+
+def _mon_ip_publik() -> str:
+    try:
+        import urllib.request
+        with urllib.request.urlopen("https://api.ipify.org", timeout=4) as r:
+            return r.read().decode("utf-8", "replace").strip() or "-"
+    except Exception:  # noqa: BLE001
+        return "tidak terbaca"
+
+
+@router.callback_query(F.data == "mon:net")
+async def cb_mon_net(cb: CallbackQuery, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(cb):
+        return
+    await state.clear()
+    await _jawab(cb, "Mengecek jaringan…")
+    ip_rows = "".join(f"  {d.get('jenis', '-'):<10} <code>{d.get('ip')}</code>"
+                      f" {'🟢' if d.get('aktif') else '⚪'}\n" for d in _ip_lokal())
+    cabang_rows = ""
+    for kode, cfg in sorted(sistem.baca_cabang().items()):
+        ip = sistem.ip_efektif(cfg)
+        hidup, ms = _ping(ip) if ip else (False, None)
+        cabang_rows += (f"• {cfg.get('nama') or kode}: "
+                        + (f"🟢 {ms or '?'} ms" if hidup else "🔴 tidak menjawab") + "\n")
+    await _render(
+        cb,
+        f"<b>🌐 Konektivitas</b>\n{GARIS}\n"
+        f"<b>Tailscale</b>\n<pre>{_html.escape(_mon_tailscale_status())}</pre>\n"
+        f"<b>IP pusat</b>\n{ip_rows or '  <i>tidak terdeteksi</i>'}\n"
+        f"  Publik : <code>{_html.escape(_mon_ip_publik())}</code>\n\n"
+        f"<b>Ping cabang</b>\n{cabang_rows or '<i>belum ada cabang</i>'}\n"
+        "<i>Read-only: tidak ada data yang diubah.</i>",
+        InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔐 Detail VPN", callback_data="mon:vpn")],
+            [InlineKeyboardButton(text="🔄 Refresh", callback_data="mon:net")],
+            [InlineKeyboardButton(text="🔙 Kembali", callback_data="mon:refresh")],
+        ]))
+
+
+@router.callback_query(F.data == "mon:vpn")
+async def cb_mon_vpn(cb: CallbackQuery, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(cb):
+        return
+    await state.clear()
+    await _jawab(cb, "Mengecek Tailscale…")
+    status_n = _mon_tailscale_status(ringkas=False)
+    rows = ""
+    for kode, cfg in sorted(sistem.baca_cabang().items()):
+        ip = str(cfg.get("tailscale_ip") or "").strip()
+        nama = cfg.get("nama") or kode
+        if not ip:
+            rows += f"• {nama}: <i>IP Tailscale kosong</i>\n"
+            continue
+        try:
+            p = subprocess.run(["tailscale", "ping", "-c", "1", ip],
+                               capture_output=True, text=True, timeout=6)
+            keluaran = ((p.stdout or "") + (p.stderr or "")).strip().splitlines()
+            ok = p.returncode == 0
+            ket = keluaran[-1] if keluaran else "tanpa jawaban"
+            rows += f"• {nama} <code>{ip}</code>: {'🟢' if ok else '🔴'} {_html.escape(ket[:90])}\n"
+        except FileNotFoundError:
+            rows += f"• {nama}: 🔴 tailscale belum terpasang\n"
+        except Exception as exc:  # noqa: BLE001
+            rows += f"• {nama}: 🔴 {type(exc).__name__}\n"
+    await _render(
+        cb,
+        f"<b>🔐 VPN / Tailscale</b>\n{GARIS}\n"
+        f"<pre>{_html.escape(status_n)}</pre>\n"
+        f"<b>Tailscale ping</b>\n{rows or '<i>belum ada cabang</i>'}",
+        InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔄 Refresh", callback_data="mon:vpn")],
+            [InlineKeyboardButton(text="🔙 Kembali", callback_data="mon:net")],
+        ]))
+
+
+def _mon_backup_teks(pesan: str = "") -> str:
+    b = sistem.muat().get("backup") or {}
+    arsip = sistem.riwayat_backup(1)
+    log = sistem.hasil_backup_terakhir()
+    disk = sistem.info_disk(str(b.get("tujuan") or ""))
+    gagal_terakhir = bool(log and not log.get("ok")
+                          and (not arsip or log.get("waktu_dt") >= arsip[0]["waktu"]))
+    if gagal_terakhir:
+        terakhir = (f"🔴 gagal · {log.get('waktu')} · "
+                    f"{_html.escape(str(log.get('pesan') or 'tanpa keterangan'))}")
+    elif arsip:
+        a = arsip[0]
+        umur = (db.now_wib().replace(tzinfo=None) - a["waktu"]).total_seconds()
+        status = "🟢 sukses" if umur < 86400 else "🟡 lebih dari 24 jam"
+        terakhir = (f"{status} · {a['waktu_teks']} WIB · "
+                    f"{a['ukuran_teks']}")
+    else:
+        terakhir = "🔴 belum ada arsip"
+    return (
+        f"<b>💾 Backup &amp; DB</b>\n{GARIS}\n"
+        f"Tujuan  : <code>{_html.escape(str(b.get('tujuan') or '-'))}</code>\n"
+        f"Remote  : {'ya · ' + _html.escape(str(b.get('host') or '-')) if b.get('remote') else 'tidak'}\n"
+        f"Jadwal  : {b.get('jam') or '02:00'} WIB · simpan {b.get('simpan') or 30} arsip\n"
+        f"Terakhir: {terakhir}\n"
+        f"Sisa disk: <b>{disk.get('teks_bebas')}</b> dari {disk.get('teks_total')} "
+        f"({disk.get('persen')}% terpakai)\n"
+        + (f"\n{pesan}\n" if pesan else "")
+        + "<i>Arsip berisi database + kode program.</i>"
+    )
+
+
+def _kb_mon_backup() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="💾 Backup Sekarang", callback_data="mon:backup_now")],
+        [InlineKeyboardButton(text="📜 Riwayat Backup", callback_data="mon:backup_hist")],
+        [InlineKeyboardButton(text="🔙 Kembali", callback_data="mon:refresh")],
+    ])
+
+
+@router.callback_query(F.data == "mon:backup")
+async def cb_mon_backup(cb: CallbackQuery, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(cb):
+        return
+    await state.clear()
+    await _render(cb, _mon_backup_teks(), _kb_mon_backup())
+
+
+@router.callback_query(F.data == "mon:backup_hist")
+async def cb_mon_backup_hist(cb: CallbackQuery, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(cb):
+        return
+    await state.clear()
+    arsip = sistem.riwayat_backup(5)
+    if not arsip:
+        await _render(cb, "<b>📜 Riwayat Backup</b>\n\n"
+                          "<i>Belum ada arsip backup.</i>", _kb_mon_backup())
+        return
+    baris = "\n".join(f"✅ <code>{a['waktu_teks']}</code> · {a['ukuran_teks']} · "
+                      f"{_html.escape(a['nama'])}" for a in arsip)
+    await _render(cb, f"<b>📜 Riwayat Backup</b>\n{GARIS}\n{baris}",
+                  _kb_mon_backup())
+
+
+@router.callback_query(F.data == "mon:backup_now")
+async def cb_mon_backup_now(cb: CallbackQuery, state: FSMContext) -> None:
+    adm = await _get_admin_or_notify(cb)
+    if not adm:
+        return
+    await state.clear()
+    _MON_BACKUP_MENUNGGU[cb.from_user.id] = _mono()
+    await _render(
+        cb,
+        "<b>💾 Backup Sekarang</b>\n\n"
+        "Backup database + kode akan dibuat sekarang, lalu dikirim ke tujuan "
+        "remote bila diaktifkan.\n\nLanjutkan?",
+        InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="✅ Ya, jalankan",
+                                  callback_data="mon:backup_now_ok")],
+            [InlineKeyboardButton(text="❌ Batal", callback_data="mon:backup")],
+        ]))
+
+
+@router.callback_query(F.data == "mon:backup_now_ok")
+async def cb_mon_backup_now_ok(cb: CallbackQuery, state: FSMContext) -> None:
+    adm = await _get_admin_or_notify(cb)
+    if not adm:
+        return
+    mulai = _MON_BACKUP_MENUNGGU.pop(cb.from_user.id, None)
+    if not mulai or _mono() - mulai > 60:
+        await _render(cb, "⏱️ Konfirmasi kedaluwarsa. Silakan ulangi.\n\n"
+                          + _mon_backup_teks(), _kb_mon_backup())
+        return
+    uid = cb.from_user.id
+    if uid in _MON_BACKUP_SIBUK and _mono() - _MON_BACKUP_SIBUK[uid] < 180:
+        await _jawab(cb, "Backup masih berjalan, tunggu…", True)
+        return
+    _MON_BACKUP_SIBUK[uid] = _mono()
+    await _render(cb, "<b>💾 Backup sedang berjalan…</b>\n\n"
+                      "Menyiapkan database dan arsip. Mohon tunggu.", _kb_mon_backup())
+    try:
+        import panel_admin as _panel
+        ok, pesan = await asyncio.to_thread(sistem.jalankan_backup, _panel)
+        teks = ("✅ " if ok else "❌ ") + _html.escape(pesan)
+    except Exception as exc:  # noqa: BLE001
+        teks = f"❌ {type(exc).__name__}: {exc}"
+    finally:
+        _MON_BACKUP_SIBUK.pop(uid, None)
+    await _render(cb, _mon_backup_teks(teks), _kb_mon_backup())
+
+
+def _mon_alert_teks() -> str:
+    a = _mon_ambang()
+    return (
+        f"<b>⚙️ Pengaturan Alert</b>\n{GARIS}\n"
+        f"Suhu      : <b>{a.get('suhu', 70)}°C</b>\n"
+        f"RAM       : <b>{a.get('ram', 85)}%</b>\n"
+        f"Disk      : <b>{a.get('disk', 85)}%</b>\n"
+        f"Mati      : <b>{a.get('mati_menit', 10)} menit</b>\n\n"
+        "Warna indikator: 🟢 normal · 🟡 melewati ambang · 🔴 mati/timeout.\n\n"
+        "<i>Ubah lewat pesan, contoh: <code>suhu=70, ram=85, disk=85</code></i>"
+    )
+
+
+@router.callback_query(F.data == "mon:alert")
+async def cb_mon_alert(cb: CallbackQuery, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(cb):
+        return
+    await state.clear()
+    await _render(cb, _mon_alert_teks(), InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✏️ Ubah Ambang", callback_data="mon:alert_ubah")],
+        [InlineKeyboardButton(text="🔄 Refresh", callback_data="mon:alert")],
+        [InlineKeyboardButton(text="🔙 Kembali", callback_data="mon:refresh")],
+    ]))
+
+
+@router.callback_query(F.data == "mon:alert_ubah")
+async def cb_mon_alert_ubah(cb: CallbackQuery, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(cb):
+        return
+    await state.set_state(AdminStates.waiting_alert)
+    await _render(
+        cb,
+        "<b>✏️ Ubah Ambang Alert</b>\n\n"
+        "Ketik nilai baru dalam satu pesan, contoh:\n"
+        "<code>suhu=70, ram=85, disk=85</code>\n\n"
+        "Boleh sebagian saja, mis. <code>suhu=65</code>. "
+        "Tambahkan <code>mati_menit=10</code> bila perlu.",
+        InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="❌ Batal", callback_data="mon:alert")],
+        ]))
+
+
+@router.message(AdminStates.waiting_alert)
+async def st_mon_alert(msg: Message, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(msg):
+        return
+    teks = (msg.text or "").strip()
+    nilai: dict[str, int] = {}
+    for kunci, angka in re.findall(r"([a-zA-Z_]+)\s*=\s*(\d+)", teks):
+        kunci = kunci.lower()
+        if kunci in ("suhu", "ram", "disk", "mati_menit"):
+            nilai[kunci] = int(angka)
+    if not nilai:
+        await msg.answer("Format belum benar. Contoh: <code>suhu=70, ram=85, disk=85</code>",
+                         parse_mode="HTML")
+        return
+    sistem.set_alert(**nilai)
+    await state.clear()
+    await msg.answer("✅ Ambang alert disimpan.\n\n" + _mon_alert_teks(),
+                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                         [InlineKeyboardButton(text="🔄 Refresh", callback_data="mon:alert")],
+                         [InlineKeyboardButton(text="🔙 Kembali", callback_data="mon:refresh")],
+                     ]), parse_mode="HTML")
 
 
 # ======== BAGIAN YANG DIPERTAHANKAN DARI VERSI BERJALAN ========
