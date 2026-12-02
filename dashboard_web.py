@@ -6,6 +6,7 @@ Akses: http://192.168.5.2:8000/dashboard  atau  http://100.64.43.50:8000/dashboa
 import hashlib
 import html
 import os
+import re
 import secrets
 from datetime import datetime
 from typing import Optional
@@ -13,7 +14,7 @@ from typing import Optional
 from urllib.parse import quote
 
 from fastapi import Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 import database as db
 
@@ -360,12 +361,13 @@ def _layout(judul: str, isi: str) -> str:
 
     aktif = _AKTIF.split(" ")[0].lower()
     # Data karyawan/kasbon/lembur/toko dikelola lewat bot Telegram; web hanya
-    # ringkasan, aturan bonus, panel teknis, dan tautan ke wizard pemasangan.
+    # ringkasan, aturan bonus, slip gaji, pengaturan server, dan setting aplikasi.
     navigasi = "".join([
         tautan("/dashboard", "🏠 Ringkasan", "dashboard", aktif),
-        tautan("/dashboard/aturan", "⚙️ Aturan", "aturan", aktif),
-        tautan("/panel", "🧰 Panel", "panel", aktif),
-        tautan("/setup", "🧭 Wizard", "setup", aktif),
+        tautan("/dashboard/aturan", "⚙️ Aturan Bonus", "aturan", aktif),
+        tautan("/dashboard/slip", "🧾 Slip Gaji", "slip", aktif),
+        tautan("/sistem", "🖥️ Sistem", "sistem", aktif),
+        tautan("/setup", "🧭 Setting", "setup", aktif),
     ])
     menu = "" if aktif == "masuk" else (
         f'<nav aria-label="Navigasi utama">{navigasi}'
@@ -531,11 +533,11 @@ def dashboard_ringkasan(request: Request) -> HTMLResponse:
     </table></div>
     <h2>Pintu cepat</h2>
     <div class="pintu">
-      <a href="{_U('/panel/')}"><span class="pintu-icon">🧰</span>
-        <span class="pintu-body"><strong>Panel Admin</strong>
-        <small>Berkas, Database, Menu Bot, Log, Backup, Diagnosa</small></span></a>
+      <a href="{_U('/dashboard/slip')}"><span class="pintu-icon">🧾</span>
+        <span class="pintu-body"><strong>Slip Gaji</strong>
+        <small>Pilih karyawan &amp; periode, lalu unduh PDF untuk dicetak</small></span></a>
       <a href="{_U('/setup')}"><span class="pintu-icon">🧭</span>
-        <span class="pintu-body"><strong>Wizard Pemasangan</strong>
+        <span class="pintu-body"><strong>Setting</strong>
         <small>Identitas, Telegram, cabang, jam &amp; bonus</small></span></a>
       <a href="{_U('/dashboard/aturan')}"><span class="pintu-icon">⚙️</span>
         <span class="pintu-body"><strong>Aturan Bonus</strong>
@@ -628,6 +630,287 @@ def dashboard_aturan(request: Request) -> HTMLResponse:
     </div>
     """
     return HTMLResponse(_layout("Aturan", isi))
+
+
+# =====================================================================
+# SLIP GAJI (pratinjau + PDF, hanya baca data)
+# =====================================================================
+_NAMA_BULAN = (
+    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+    "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+)
+
+
+def _periode_sah(periode: str) -> bool:
+    """Periode gaji bulanan wajib berformat YYYY-MM."""
+    if not re.fullmatch(r"\d{4}-\d{2}", periode or ""):
+        return False
+    return 1 <= int(periode[5:7]) <= 12
+
+
+def _periode_manusia(periode: str) -> str:
+    try:
+        return f"{_NAMA_BULAN[int(periode[5:7]) - 1]} {periode[:4]}"
+    except (ValueError, IndexError):
+        return periode
+
+
+def _status_slip(emp_id: str, periode: str) -> tuple[str, str]:
+    """Status slip periode ini (baca saja, tidak mengubah payroll)."""
+    db.init_payroll_status()  # pastikan kolom status ada (idempoten, tanpa ubah data)
+    lunas = db.slip_lunas(emp_id, periode)
+    if lunas:
+        return "pill ok", "✅ Lunas / sudah diterima"
+    aktif = db.slip_aktif(emp_id, periode)
+    if aktif:
+        if (aktif.get("accept_status") or "draft") == "draft":
+            return "pill wait", "📝 Draf (belum diserahkan)"
+        return "pill wait", "⏳ Menunggu diterima"
+    return "pill neutral", "Belum diterima (belum ada slip)"
+
+
+def _angka_slip(emp: dict) -> dict:
+    """Hitung angka slip dengan urutan yang sama seperti bot._angka_gaji.
+
+    Sumber: bot.py `_angka_gaji` — gaji pokok + saldo bonus + saldo lembur
+    − total kasbon aktif. Tidak ada komponen tambahan di halaman ini.
+    """
+    emp_id = emp["emp_id"]
+    gaji = int(emp.get("base_salary") or 0)
+    bonus = int(emp.get("bonus_balance") or 0)
+    kasbon = int(db.total_kasbon_aktif(emp_id) or 0)
+    lembur = int(db.saldo_lembur_emp(emp_id) or 0)
+    return {"gaji": gaji, "bonus": bonus, "kasbon": kasbon, "lembur": lembur,
+            "bersih": gaji + bonus + lembur - kasbon}
+
+
+def _opsi_karyawan(employees: list[dict], terpilih: str) -> str:
+    out = ['<option value="">— Pilih karyawan —</option>']
+    for e in employees:
+        sel = " selected" if e["emp_id"] == terpilih else ""
+        out.append(
+            f'<option value="{html.escape(e["emp_id"])}"{sel}>'
+            f'{html.escape(e["emp_id"])} · {html.escape(e.get("full_name") or "-")}'
+            "</option>")
+    return "".join(out)
+
+
+def dashboard_slip(request: Request) -> HTMLResponse:
+    """Halaman Slip Gaji: pilih karyawan/periode, pratinjau, unduh PDF."""
+    global _AKTIF
+    _AKTIF = "slip"
+    if not _cek_sesi(request):
+        return RedirectResponse(_U("/dashboard/masuk"), status_code=303)
+
+    employees = db.list_employees(include_inactive=False)
+    emp_id = (request.query_params.get("emp") or "").strip()
+    periode = (request.query_params.get("periode") or "").strip()
+    lembar = (request.query_params.get("lembar") or "pdf").strip().lower()
+    if lembar not in ("pdf", "envelope"):
+        lembar = "pdf"
+    catatan = (request.query_params.get("catatan") or "").strip()[:200]
+    if not periode:
+        periode = db.now_wib().strftime("%Y-%m")
+
+    pesan = _flash(request)
+    emp = None
+    if emp_id:
+        emp = db.get_employee_by_id(emp_id)
+        if not emp:
+            pesan += ("<div class='flash err' role='alert'>Karyawan tidak ditemukan."
+                      "</div>")
+    if (request.query_params.get("periode") or "").strip() and not _periode_sah(periode):
+        pesan += ("<div class='flash err' role='alert'>Periode harus berformat "
+                  "YYYY-MM (contoh 2026-12).</div>")
+        emp = None
+
+    pratinjau = ""
+    if emp and _periode_sah(periode):
+        ang = _angka_slip(emp)
+        kelas_status, teks_status = _status_slip(emp["emp_id"], periode)
+        nilai_tersembunyi = (
+            f'<input type="hidden" name="emp" value="{html.escape(emp["emp_id"])}">'
+            f'<input type="hidden" name="periode" value="{html.escape(periode)}">'
+            f'<input type="hidden" name="lembar" value="{lembar}">'
+            f'<input type="hidden" name="catatan" value="{html.escape(catatan)}">'
+        )
+        pratinjau = f"""
+    <h2>Pratinjau slip</h2>
+    <div class="card">
+      <div class="emp-head">
+        <div class="emp-title">
+          <span class="emp-name">{html.escape(emp.get("full_name") or "-")}</span>
+          <span class="emp-id">{html.escape(emp["emp_id"])}</span>
+        </div>
+        <div class="emp-meta">
+          <span class="meta-chip"><b>Periode</b> {html.escape(periode)}
+            ({html.escape(_periode_manusia(periode))})</span>
+          <span class="pill {kelas_status}">{html.escape(teks_status)}</span>
+        </div>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Komponen</th><th class="num">Nominal</th></tr></thead>
+        <tbody>
+          <tr><td>Gaji pokok</td><td class="num">{_rp(ang['gaji'])}</td></tr>
+          <tr><td>Bonus (saldo)</td><td class="num">+{_rp(ang['bonus'])}</td></tr>
+          <tr><td>Kasbon dipotong</td><td class="num">-{_rp(ang['kasbon'])}</td></tr>
+          <tr><td>Lembur</td><td class="num">+{_rp(ang['lembur'])}</td></tr>
+          <tr><td class="strong">Gaji bersih</td>
+            <td class="num strong">{_rp(ang['bersih'])}</td></tr>
+        </tbody>
+      </table></div>
+      <div class="hint">Angka dihitung saat ini dengan urutan yang sama seperti
+        perhitungan bot. Mencetak ulang tidak mengubah saldo, kasbon, atau status
+        slip apa pun.</div>
+      <div class="form-inline" style="margin-top:14px">
+        <form method="post" action="{_U('/dashboard/slip/pdf')}" class="form-inline">
+          {nilai_tersembunyi}
+          <button type="submit">⬇️ Unduh PDF</button>
+        </form>
+        <form method="get" action="{_U('/dashboard/slip/pdf')}" target="_blank"
+              rel="noopener" class="form-inline">
+          {nilai_tersembunyi}
+          <button type="submit" class="ghost">🖨️ Buka PDF (tab baru)</button>
+        </form>
+      </div>
+    </div>
+        """
+
+    isi = f"""
+    <div class="page-head">
+      <div>
+        <p class="eyebrow">Penggajian</p>
+        <h2 class="page-title">Slip Gaji</h2>
+        <p class="page-sub">Pilih karyawan dan periode, lihat pratinjau angka,
+          lalu unduh PDF langsung dari browser komputer.</p>
+      </div>
+      <div class="page-meta">🧾 Cetak slip &amp; amplop</div>
+    </div>
+    {pesan}
+    <h2>Pilih slip</h2>
+    <div class="card">
+      <form method="get" action="{_U('/dashboard/slip')}" class="form-grid form-grid-3">
+        <label>Karyawan
+          <select name="emp" required>{_opsi_karyawan(employees, emp_id)}</select>
+        </label>
+        <label>Periode
+          <input type="month" name="periode" value="{html.escape(periode)}" required>
+        </label>
+        <label>Lembar
+          <select name="lembar">
+            <option value="pdf"{' selected' if lembar == 'pdf' else ''}>Slip A4</option>
+            <option value="envelope"{' selected' if lembar == 'envelope' else ''}>Amplop 150×95 mm</option>
+          </select>
+        </label>
+        <label>Catatan (opsional)
+          <input name="catatan" value="{html.escape(catatan)}" maxlength="200"
+                 placeholder="Mis. terima kasih">
+        </label>
+        <div class="form-action"><button type="submit">Tampilkan pratinjau</button></div>
+      </form>
+      <div class="hint">Gaji bersih = gaji pokok + bonus + lembur − kasbon aktif,
+        sama seperti perhitungan bot.</div>
+    </div>
+    {pratinjau}
+    """
+    return HTMLResponse(_layout("Slip Gaji", isi))
+
+
+def _buat_pdf_slip(emp: dict, ang: dict, periode: str, fmt: str,
+                   catatan: str) -> str:
+    """Panggil slip_pdf.buat_slip di proses terpisah dengan font tertanam.
+
+    slip_pdf memakai font base-14 (tidak ditanam), sehingga PDF-nya sangat
+    ringkas dan tipografinya bisa bergeser saat dicetak di komputer lain.
+    Proses anak menanam Vera (font bawaan reportlab) sebagai Helvetica supaya
+    hasil cetak konsisten. Bila proses anak gagal, panggil langsung di proses
+    ini sebagai cadangan.
+    """
+    import json
+    import subprocess
+    import sys
+
+    app_dir = os.path.dirname(os.path.abspath(__file__))
+    skrip = (
+        "import json, os, sys\n"
+        "from reportlab.pdfbase import pdfmetrics\n"
+        "from reportlab.pdfbase.ttfonts import TTFont\n"
+        "import reportlab\n"
+        "fd = os.path.join(os.path.dirname(reportlab.__file__), 'fonts')\n"
+        "pdfmetrics.registerFont(TTFont('Helvetica', os.path.join(fd, 'Vera.ttf')))\n"
+        "pdfmetrics.registerFont(TTFont('Helvetica-Bold', os.path.join(fd, 'VeraBd.ttf')))\n"
+        "import slip_pdf\n"
+        "d = json.loads(sys.stdin.read())\n"
+        "print(slip_pdf.buat_slip(d['emp'], d['gaji'], d['bonus'], d['kasbon'],\n"
+        "                         d['bersih'], d['periode'], d['fmt'], d['catatan'],\n"
+        "                         d['lembur']))\n"
+    )
+    data = {"emp": emp, "gaji": ang["gaji"], "bonus": ang["bonus"],
+            "kasbon": ang["kasbon"], "bersih": ang["bersih"],
+            "periode": periode, "fmt": fmt, "catatan": catatan,
+            "lembur": ang["lembur"]}
+    env = os.environ.copy()
+    env["PYTHONPATH"] = app_dir + (
+        os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    try:
+        hasil = subprocess.run(
+            [sys.executable, "-c", skrip], input=json.dumps(data), text=True,
+            capture_output=True, cwd=app_dir, env=env, timeout=20)
+        if hasil.returncode == 0:
+            path = (hasil.stdout or "").strip().splitlines()[-1]
+            if os.path.isfile(path):
+                return path
+        print(f"[slip] proses font tertanam gagal: {(hasil.stderr or '')[-300:]}",
+              flush=True)
+    except Exception as exc:  # noqa: BLE001 - selalu ada jalur cadangan
+        print(f"[slip] proses font tertanam error: {exc}", flush=True)
+
+    import slip_pdf
+    return slip_pdf.buat_slip(
+        emp, ang["gaji"], ang["bonus"], ang["kasbon"], ang["bersih"],
+        periode, fmt, catatan, ang["lembur"])
+
+
+def dashboard_slip_pdf(request: Request, emp: str = "", periode: str = "",
+                       lembar: str = "pdf", catatan: str = ""):
+    """Buat PDF slip lewat slip_pdf.buat_slip lalu kembalikan FileResponse."""
+    if not _cek_sesi(request):
+        return RedirectResponse(_U("/dashboard/masuk"), status_code=303)
+
+    emp_id = (emp or "").strip()
+    periode = (periode or "").strip()
+    tujuan = _U("/dashboard/slip")
+    if not emp_id:
+        return RedirectResponse(tujuan + "?err=" + quote("Karyawan belum dipilih."),
+                                status_code=303)
+    if not _periode_sah(periode):
+        return RedirectResponse(
+            tujuan + "?err=" + quote("Periode harus berformat YYYY-MM."),
+            status_code=303)
+    emp_row = db.get_employee_by_id(emp_id)
+    if not emp_row:
+        return RedirectResponse(tujuan + "?err=" + quote("Karyawan tidak ditemukan."),
+                                status_code=303)
+
+    fmt = "envelope" if (lembar or "").lower() in ("envelope", "amplop") else "pdf"
+    ang = _angka_slip(emp_row)
+    catatan = (catatan or "").strip()[:200]
+
+    try:
+        path = _buat_pdf_slip(emp_row, ang, periode, fmt, catatan)
+    except Exception as exc:  # noqa: BLE001 - jangan bocorkan detail path server
+        print(f"[slip] gagal membuat PDF {emp_id} {periode}: {exc}", flush=True)
+        return RedirectResponse(
+            tujuan + "?err=" + quote("Gagal membuat PDF slip. Coba lagi."),
+            status_code=303)
+
+    aman = re.sub(r"[^A-Za-z0-9._-]", "_", emp_id) or "karyawan"
+    nama_file = f"slip_{aman}_{periode}.pdf"
+    return FileResponse(
+        path,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{nama_file}"'},
+    )
 
 
 def reroute(path: str) -> RedirectResponse:

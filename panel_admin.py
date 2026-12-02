@@ -295,6 +295,18 @@ def nav(aktif: str, request: Request) -> str:
 
 def page(request: Request, aktif: str, judul: str, isi: str) -> HTMLResponse:
     aktif = KUNCI_HALAMAN.get(aktif, aktif)
+    if aktif == "sistem":
+        # Halaman Sistem tampil mandiri: panel teknis tidak lagi dipakai, jadi
+        # navigasinya hanya Ringkasan, Sistem, Setting, Dashboard.
+        links = ('<a href="/dashboard">🏠 Ringkasan</a>'
+                 '<a class="on" href="/sistem">🖥️ Sistem</a>'
+                 '<a href="/setup">🧭 Setting</a>'
+                 '<a href="/dashboard/keluar">🚪 Keluar</a>')
+        kepala = (f'<header><span class="brand">🖥️ Sistem</span>'
+                  f'<span class="muted kecil">{esc(SERVICE)} · {esc(str(DB_PATH))}</span>'
+                  f'<nav>{links}</nav></header>')
+        return HTMLResponse(CSS + kepala +
+                            f"<main><h1>{esc(judul)}</h1>{isi}</main></body></html>")
     return HTMLResponse(CSS + nav(aktif, request) + f"<main><h1>{esc(judul)}</h1>{isi}</main></body></html>")
 
 

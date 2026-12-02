@@ -291,3 +291,15 @@ Toko pusat (server ini) tidak bisa dihapus dari halaman itu. Di wizard Langkah 3
 tombol Hapus tidak ditampilkan pada baris bertanda PUSAT, dan baris lain memakai
 dialog konfirmasi yang mengingatkan bahwa menyimpan akan menonaktifkan toko itu.
 
+Mencetak slip gaji dari komputer
+--------------------------------
+
+Dashboard -> Slip Gaji. Pilih karyawan, periode (bulan), lalu pilih lembar
+Slip A4 atau Amplop 150x95 mm. Isi catatan bila perlu, tekan Tampilkan
+pratinjau untuk melihat angka, lalu Unduh PDF atau Buka PDF (tab baru) dan
+cetak dengan Ctrl+P.
+
+Menu web sekarang: Ringkasan, Aturan Bonus, Slip Gaji, Sistem, Setting.
+Panel teknis lama (/panel) sudah tidak dipakai; /panel hanya dialihkan ke
+halaman Sistem.
+

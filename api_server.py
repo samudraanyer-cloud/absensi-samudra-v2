@@ -469,9 +469,15 @@ async def web_logout(request: Request):
 
 
 @app.get("/panel", include_in_schema=False)
-async def panel_ke_dashboard():
-    """Panel hanya dibuka lewat dashboard (satu gerbang login)."""
-    return RedirectResponse("/dashboard", status_code=303)
+async def panel_ke_sistem():
+    """Panel teknis tidak dipakai lagi: arahkan ke halaman Sistem."""
+    return RedirectResponse("/sistem", status_code=303)
+
+
+@app.get("/sistem", include_in_schema=False)
+async def sistem_root():
+    """Alias halaman Sistem (sebelumnya /panel/sistem)."""
+    return RedirectResponse("/panel/sistem", status_code=303)
 
 
 @app.get("/dashboard", response_class=HTMLResponse)
@@ -541,6 +547,29 @@ async def web_toko(request: Request):
 async def web_aturan(request: Request):
     import dashboard_web as w
     return w.dashboard_aturan(request)
+
+
+@app.get("/dashboard/slip", response_class=HTMLResponse)
+async def web_slip(request: Request):
+    import dashboard_web as w
+    return w.dashboard_slip(request)
+
+
+@app.get("/dashboard/slip/pdf")
+async def web_slip_pdf_get(request: Request, emp: str = "", periode: str = "",
+                           lembar: str = "pdf", catatan: str = ""):
+    import dashboard_web as w
+    return w.dashboard_slip_pdf(request, emp=emp, periode=periode,
+                                lembar=lembar, catatan=catatan)
+
+
+@app.post("/dashboard/slip/pdf")
+async def web_slip_pdf_post(request: Request, emp: str = Form(""),
+                            periode: str = Form(""), lembar: str = Form("pdf"),
+                            catatan: str = Form("")):
+    import dashboard_web as w
+    return w.dashboard_slip_pdf(request, emp=emp, periode=periode,
+                                lembar=lembar, catatan=catatan)
 
 
 def _redir_karyawan(pesan: "tuple[str, str] | None" = None) -> RedirectResponse:
