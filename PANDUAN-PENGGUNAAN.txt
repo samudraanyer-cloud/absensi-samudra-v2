@@ -276,3 +276,18 @@ box, dan CIDR tambahan. Tombolnya:
                            berisi nama host, aplikasi, dan lama respons (ms)
 - Hapus                 -> menghapus baris dari daftar (data absen tidak dihapus)
 
+Menghapus cabang dibuat berlapis (karena fatal)
+-----------------------------------------------
+
+Di halaman Panel Admin > Sistem, tombol Hapus pada kartu cabang tidak langsung
+menghapus:
+
+1. Muncul halaman "Hapus cabang KODE?" yang menjelaskan apa yang terhapus
+   (hanya daftar pantau .sistem.json; tabel shops dan data absen tetap).
+2. Anda harus MENGETIK ulang kode cabang di kotak konfirmasi.
+3. Bila ketikan tidak sama, penghapusan dibatalkan.
+
+Toko pusat (server ini) tidak bisa dihapus dari halaman itu. Di wizard Langkah 3,
+tombol Hapus tidak ditampilkan pada baris bertanda PUSAT, dan baris lain memakai
+dialog konfirmasi yang mengingatkan bahwa menyimpan akan menonaktifkan toko itu.
+

@@ -1284,7 +1284,14 @@ JS = r"""
       else{try{var t=document.createElement('textarea');t.value=teks;document.body.appendChild(t);t.select();document.execCommand('copy');document.body.removeChild(t);akhir(true);}catch(e){akhir(false);}}
     }
     var hapus=ev.target.closest('.hapus-baris');
-    if(hapus){var tr=hapus.closest('tr');var tb=tr&&tr.parentNode;if(tb&&tb.querySelectorAll('tr').length>1)tb.removeChild(tr);}
+    if(hapus){
+      var tr=hapus.closest('tr');var tb=tr&&tr.parentNode;
+      var kode=tr?((tr.querySelector('[name=cabang_kode]')||{}).value||''):'';
+      if(!confirm('Hapus baris '+(kode||'cabang')+' dari daftar?\n\n'+
+        'Setelah tombol Simpan ditekan, toko itu akan DINONAKTIFKAN di server.\n'+
+        'Data absen/bonus/kasbon tidak dihapus.'))return;
+      if(tb&&tb.querySelectorAll('tr').length>1)tb.removeChild(tr);
+    }
   });
   window.tambahBaris=function(){
     var tb=$('tubuh-cabang');if(!tb)return;
@@ -1565,11 +1572,11 @@ placeholder="100.64.1.10" inputmode="decimal"></td>
 <td data-label="CIDR WiFi (opsional)"><input name="cabang_cidr" value="{e(row.get('cidr'))}"
 placeholder="192.168.1.0/24"></td>
 <td class="kolom-hapus" data-label="Aksi">
-<button type="button" class="mini uji-ssh" data-ssh="{e(row.get('ip_ts') or '')}"
+{'' if pusat and str(row.get("kode") or "").upper() == pusat else ""}<button type="button" class="mini uji-ssh" data-ssh="{e(row.get('ip_ts') or '')}"
  data-alt="{e(row.get('ip_lan') or '')}" onclick="WIZ.ujiBaris(this)">🔌 Uji SSH</button>
 <button type="button" class="mini uji-absen" data-ip="{e(row.get('ip_lan') or row.get('ip_ts') or '')}"
  onclick="WIZ.ujiAbsen(this)">🌐 Uji absen</button>
-<button type="button" class="mini bahaya hapus-baris" title="Hapus baris">✕ Hapus</button>
+{'' if pusat and str(row.get("kode") or "").upper() == pusat else """<button type="button" class="mini bahaya hapus-baris" title="Hapus baris">✕ Hapus</button>"""}
 <div class="hasil kecil" style="margin-top:6px"></div></td>
 </tr>"""
 

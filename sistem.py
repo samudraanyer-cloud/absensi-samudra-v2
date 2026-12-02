@@ -112,6 +112,27 @@ def _deteksi_tailscale() -> str:
     return ""
 
 
+def kode_pusat() -> str:
+    """Kode toko yang box-nya server ini (agent_url menunjuk IP host ini)."""
+    import re as _re
+    try:
+        lokal = set(_ip_lokal()) | {"127.0.0.1"}
+    except Exception:  # noqa: BLE001
+        lokal = {"127.0.0.1"}
+    try:
+        shops = [dict(r) for r in db.list_shops(aktif_saja=False)]
+    except Exception:  # noqa: BLE001
+        shops = []
+    for t in shops:
+        kode = str(t.get("shop_code") or "").upper()
+        if kode in ("", "TEMPAT_LAIN"):
+            continue
+        m = _re.match(r"^https?://([^/:]+)", str(t.get("agent_url") or ""))
+        if m and m.group(1) in lokal:
+            return kode
+    return "TOKO1"
+
+
 def _deteksi_lan() -> str:
     for ip in _ip_lokal():
         if ":" in ip or ip.startswith("100.") or ip.startswith("127."):

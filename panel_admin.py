@@ -1970,9 +1970,9 @@ def _kartu_cabang(kode: str, c: dict) -> str:
           <input type="hidden" name="kode" value="{esc(kode)}">
           <button class="ghost">🔍 Uji</button>
         </form>
-        <form method="post" action="{U('/sistem/cabang/hapus')}"
-              onsubmit="return confirm('Hapus {esc(kode)} dari .sistem.json? Tabel shops tidak diubah.')">
+        <form method="post" action="{U('/sistem/cabang/hapus')}">
           <input type="hidden" name="kode" value="{esc(kode)}">
+          <input type="hidden" name="tahap" value="tanya">
           <button class="danger">🗑️ Hapus</button>
         </form>
         <span class="muted kecil">Hapus hanya dari konfigurasi, bukan dari tabel toko.</span>
@@ -2211,11 +2211,53 @@ async def sistem_cabang_simpan(request: Request, kode: str = Form(""),
     return _sistem_redirect(ok=f"Cabang {kode} disimpan")
 
 
+def _konfirmasi_hapus_cabang(request: Request, kode: str):
+    """Halaman konfirmasi sebelum cabang dihapus dari konfigurasi pantau."""
+    data = sistem.baca_cabang() or {}
+    # baca_cabang() bisa mengembalikan {kode: {...}} atau {"cabang": {...}}
+    cab = data.get("cabang") if isinstance(data, dict) and "cabang" in data else data
+    isi_cabang = (cab or {}).get(kode) or {}
+    if not isinstance(isi_cabang, dict):
+        isi_cabang = {}
+    nama = esc(isi_cabang.get("nama") or kode)
+    body = f"""
+    <div class="card" style="max-width:640px">
+      <h2 style="margin-top:0">Hapus cabang {esc(kode)}?</h2>
+      <p>Cabang <b>{nama}</b> akan dihapus dari <b>.sistem.json</b>
+      (daftar pantau di halaman ini dan di bot).</p>
+      <ul>
+        <li>Tabel <code>shops</code> <b>tidak</b> diubah — absen karyawan cabang
+            tetap sah.</li>
+        <li>Data absen, bonus, dan kasbon tidak disentuh.</li>
+        <li>Riwayat tidak bisa dipulihkan otomatis dari halaman ini, tetapi
+            nilai IP bisa diisi ulang kapan saja.</li>
+      </ul>
+      <form method="post" action="{U('/sistem/cabang/hapus')}">
+        <input type="hidden" name="kode" value="{esc(kode)}">
+        <input type="hidden" name="tahap" value="hapus">
+        <p style="margin-bottom:6px">Untuk memastikan, ketik
+          <b>{esc(kode)}</b> di kotak ini:</p>
+        <input name="konfirmasi" placeholder="{esc(kode)}" autocomplete="off"
+               style="max-width:220px">
+        <div style="margin-top:10px">
+          <button class="danger">🗑️ Hapus dari daftar</button>
+          <a href="{U('/sistem')}" style="margin-left:10px">Batal</a>
+        </div>
+      </form>
+    </div>"""
+    return page(request, "sistem", "Konfirmasi hapus cabang", body)
+
+
 @router.post("/sistem/cabang/hapus")
 @app.post("/sistem/cabang/hapus")
-async def sistem_cabang_hapus(request: Request, kode: str = Form("")):
+async def sistem_cabang_hapus(request: Request, kode: str = Form(""),
+                              tahap: str = Form(""), konfirmasi: str = Form("")):
     if not sesi_ok(request):
         return RedirectResponse(U("/masuk"), status_code=303)
+    # Konfirmasi dua langkah: permintaan pertama hanya menampilkan halaman
+    # "yakin hapus?", baru tombol "Ya, hapus" mengirim tahap=hapus.
+    if (tahap or "").strip().lower() != "hapus":
+        return _konfirmasi_hapus_cabang(request, (kode or "").strip().upper())
     # Halaman /sistem adalah konfigurasi server (setara wizard /setup), jadi
     # tetap boleh menyimpan walau panel berjalan dalam mode baca-saja.
     blok = None
@@ -2224,6 +2266,11 @@ async def sistem_cabang_hapus(request: Request, kode: str = Form("")):
     kode = (kode or "").strip().upper()
     if not kode:
         return _sistem_redirect(error="Kode cabang kosong")
+    if kode == (sistem.kode_pusat() or "").upper():
+        return _sistem_redirect(error="Toko pusat (server ini) tidak boleh dihapus.")
+    if (konfirmasi or "").strip().upper() != kode:
+        return _sistem_redirect(
+            error="Penghapusan dibatalkan: ketikan konfirmasi tidak sama dengan kode cabang.")
     try:
         sistem.hapus_cabang(kode)
     except Exception as exc:  # noqa: BLE001
