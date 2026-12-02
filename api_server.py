@@ -508,88 +508,28 @@ def _redir_kasbon(pesan: "tuple[str, str] | None" = None) -> RedirectResponse:
 
 
 @app.post("/dashboard/kasbon/tambah")
-async def web_kasbon_tambah(request: Request, emp_id: str = Form(""),
-                            nominal: str = Form(""), keterangan: str = Form("")):
-    import dashboard_web as w
-    if not w._cek_sesi(request):
-        return RedirectResponse("/dashboard/masuk", status_code=303)
-    digits = "".join(ch for ch in (nominal or "") if ch.isdigit())
-    if not (emp_id or "").strip():
-        return _redir_kasbon(("err", "Pilih karyawan dulu."))
-    if not digits or int(digits) <= 0:
-        return _redir_kasbon(("err", "Nominal kasbon tidak valid — isi angka lebih dari 0."))
-    ok, pesan, _ = db.tambah_kasbon_manual(emp_id.strip(), int(digits),
-                                           (keterangan or "").strip(), "dashboard")
-    bersih = pesan.replace("<b>", "").replace("</b>", "")
-    return _redir_kasbon(("ok" if ok else "err", bersih))
-
+async def web_kasbon_tambah(request: Request):
+    """Dinonaktifkan: Kasbon dikelola lewat bot Telegram."""
+    return RedirectResponse(
+        "/dashboard?info=" + "Kasbon sekarang lewat bot Telegram", status_code=303)
 
 @app.post("/dashboard/karyawan/bonus")
-async def web_karyawan_bonus(request: Request, emp_id: str = Form(""),
-                             mode: str = Form("tambah"), nominal: str = Form(""),
-                             keterangan: str = Form("")):
-    import dashboard_web as w
-    if not w._cek_sesi(request):
-        return RedirectResponse("/dashboard/masuk", status_code=303)
-
-    def balik(pesan):
-        from urllib.parse import quote
-        jenis, isi = pesan
-        return RedirectResponse(f"/dashboard/karyawan?{jenis}={quote(isi)}", status_code=303)
-
-    emp_id = (emp_id or "").strip()
-    if not emp_id or not db.get_employee_by_id(emp_id):
-        return balik(("err", "Karyawan tidak ditemukan."))
-    digits = "".join(ch for ch in (nominal or "") if ch.isdigit())
-    asli_minus = (nominal or "").strip().startswith("-")
-    if not digits:
-        return balik(("err", "Nominal bonus tidak valid — isi angka."))
-    nilai = int(digits)
-    catatan = (keterangan or "").strip()
-
-    if mode == "set":
-        ok, pesan = db.set_bonus_manual(emp_id, nilai, catatan)
-    elif mode == "kurang":
-        ok, pesan = db.tambah_bonus_manual(emp_id, -nilai, catatan)
-    else:
-        ok, pesan = db.tambah_bonus_manual(emp_id, nilai, catatan)
-    bersih = (pesan.replace("<b>", "").replace("</b>", "")
-                   .replace("<i>", "").replace("</i>", ""))
-    return balik(("ok" if ok else "err", bersih))
-
+async def web_karyawan_bonus(request: Request):
+    """Dinonaktifkan: Bonus karyawan dikelola lewat bot Telegram."""
+    return RedirectResponse(
+        "/dashboard?info=" + "Bonus karyawan sekarang lewat bot Telegram", status_code=303)
 
 @app.post("/dashboard/kasbon/ubah")
-async def web_kasbon_ubah(request: Request, id: str = Form(...),
-                          nominal: str = Form(""), keterangan: str = Form("")):
-    import dashboard_web as w
-    if not w._cek_sesi(request):
-        return RedirectResponse("/dashboard/masuk", status_code=303)
-    try:
-        kid = int(id)
-    except (TypeError, ValueError):
-        return _redir_kasbon(("err", "ID kasbon tidak valid."))
-
-    nominal = (nominal or "").strip()
-    amount = None
-    if nominal:
-        digits = "".join(ch for ch in nominal if ch.isdigit())
-        if not digits or int(digits) <= 0:
-            return _redir_kasbon(("err", "Nominal kasbon tidak valid — isi angka lebih dari 0."))
-        amount = int(digits)
-
-    ok, pesan = db.ubah_kasbon(kid, amount=amount, reason=(keterangan or "").strip())
-    bersih = pesan.replace("<b>", "").replace("</b>", "")
-    return _redir_kasbon(("ok" if ok else "err", bersih))
-
+async def web_kasbon_ubah(request: Request):
+    """Dinonaktifkan: Kasbon dikelola lewat bot Telegram."""
+    return RedirectResponse(
+        "/dashboard?info=" + "Kasbon sekarang lewat bot Telegram", status_code=303)
 
 @app.post("/dashboard/kasbon/hapus")
-async def web_kasbon_hapus(request: Request, id: str = Form(...)):
-    import dashboard_web as w
-    if not w._cek_sesi(request):
-        return RedirectResponse("/dashboard/masuk", status_code=303)
-    ok, pesan = db.hapus_kasbon(id)
-    return _redir_kasbon(("ok" if ok else "err", pesan))
-
+async def web_kasbon_hapus(request: Request):
+    """Dinonaktifkan: Kasbon dikelola lewat bot Telegram."""
+    return RedirectResponse(
+        "/dashboard?info=" + "Kasbon sekarang lewat bot Telegram", status_code=303)
 
 @app.get("/dashboard/toko", response_class=HTMLResponse)
 async def web_toko(request: Request):
@@ -613,146 +553,34 @@ def _redir_karyawan(pesan: "tuple[str, str] | None" = None) -> RedirectResponse:
 
 
 @app.post("/dashboard/karyawan/tambah")
-async def web_karyawan_tambah(request: Request, emp_id: str = Form(...),
-                              nama: str = Form(...), tipe: str = Form("bulanan"),
-                              jadwal: str = Form("1"), gaji: str = Form("0"),
-                              peran: str = Form("karyawan"), telegram: str = Form("")):
-    import dashboard_web as w
-    if not w._cek_sesi(request):
-        return RedirectResponse("/dashboard/masuk", status_code=303)
-    kode = db.valid_emp_id(emp_id)
-    if not kode:
-        return _redir_karyawan(("err", "ID tidak valid: 2-20 karakter, huruf/angka/-/_/."))
-    nama = (nama or "").strip()
-    if len(nama) < 2:
-        return _redir_karyawan(("err", "Nama karyawan terlalu pendek."))
-    tg = "".join(ch for ch in telegram if ch.isdigit()) or None
-    digits = "".join(ch for ch in gaji if ch.isdigit()) or "0"
-    ts = db.now_str()
-    with db.get_conn() as c:
-        if c.execute("SELECT 1 FROM employees WHERE emp_id=?", (kode,)).fetchone():
-            return _redir_karyawan(("err", f"ID {kode} sudah dipakai. Pakai ID lain."))
-        if tg and c.execute("SELECT 1 FROM employees WHERE telegram_id=?", (int(tg),)).fetchone():
-            return _redir_karyawan(("err", f"Telegram ID {tg} sudah terhubung ke karyawan lain."))
-        c.execute(
-            """INSERT INTO employees (emp_id, full_name, telegram_id, role, salary_type,
-               salary_schedule, base_salary, bonus_balance, is_active, created_at, updated_at)
-               VALUES (?,?,?,?,?,?,?,0,1,?,?)""",
-            (kode, nama, int(tg) if tg else None,
-             "admin" if peran == "admin" else "karyawan",
-             "mingguan" if tipe == "mingguan" else "bulanan",
-             jadwal.strip() or "1", int(digits), ts, ts),
-        )
-        c.commit()
-    return _redir_karyawan(("ok", f"Karyawan {nama} ditambahkan dengan ID {kode}."))
-
-
-def _sync_slip_draft_web(emp_id: str) -> None:
-    """Slip gaji DRAFT ikut gaji pokok terbaru saat gaji diubah dari dashboard."""
-    try:
-        emp = db.get_employee_by_id(emp_id) or {}
-        gaji_baru = int(emp.get("base_salary") or 0)
-        with db.get_conn() as c:
-            rows = c.execute("SELECT * FROM payrolls WHERE emp_id = ? AND accept_status = 'draft'",
-                             (emp_id,)).fetchall()
-            for r in rows:
-                if int(r["base_salary"] or 0) == gaji_baru:
-                    continue
-                bonus = int(r["total_bonus"] or 0)
-                lembur = int(r["total_lembur"] or 0) if "total_lembur" in r.keys() else 0
-                kasbon = int(c.execute(
-                    "SELECT COALESCE(SUM(amount),0) AS t FROM cash_advances "
-                    "WHERE emp_id = ? AND status = 'approved'", (emp_id,)).fetchone()["t"] or 0)
-                potongan = min(int(r["total_kasbon"] or 0), gaji_baru if gaji_baru > 0 else 0)
-                potongan = min(potongan, kasbon)
-                c.execute("UPDATE payrolls SET base_salary = ?, total_kasbon = ?, "
-                          "kasbon_potong = ?, net_salary = ? WHERE id = ?",
-                          (gaji_baru, potongan, str(potongan),
-                           gaji_baru + bonus + lembur - potongan, r["id"]))
-            c.commit()
-    except Exception as exc:  # noqa: BLE001 - jangan gagalkan simpan data karyawan
-        print(f"[slip] gagal sinkron draft {emp_id}: {exc}", flush=True)
-
+async def web_karyawan_tambah(request: Request):
+    """Dinonaktifkan: Tambah karyawan dikelola lewat bot Telegram."""
+    return RedirectResponse(
+        "/dashboard?info=" + "Tambah karyawan sekarang lewat bot Telegram", status_code=303)
 
 @app.post("/dashboard/karyawan/simpan")
-async def web_karyawan_simpan(request: Request, emp_id_lama: str = Form(...),
-                              emp_id: str = Form(...), nama: str = Form(...),
-                              tipe: str = Form("bulanan"), jadwal: str = Form("1"),
-                              gaji: str = Form("0"), peran: str = Form("karyawan"),
-                              telegram: str = Form(""), aktif: str = Form("1")):
-    import dashboard_web as w
-    if not w._cek_sesi(request):
-        return RedirectResponse("/dashboard/masuk", status_code=303)
-    lama = (emp_id_lama or "").strip()
-    if not db.get_employee_by_id(lama):
-        return _redir_karyawan(("err", f"Karyawan {lama} tidak ditemukan."))
-    nama = (nama or "").strip()
-    if len(nama) < 2:
-        return _redir_karyawan(("err", "Nama karyawan terlalu pendek."))
-    tg = "".join(ch for ch in telegram if ch.isdigit()) or None
-    digits = "".join(ch for ch in gaji if ch.isdigit()) or "0"
-    with db.get_conn() as c:
-        if tg:
-            lain = c.execute("SELECT emp_id FROM employees WHERE telegram_id=?", (int(tg),)).fetchone()
-            if lain and lain["emp_id"] != lama:
-                return _redir_karyawan(("err", f"Telegram ID {tg} sudah dipakai {lain['emp_id']}."))
-        c.execute(
-            """UPDATE employees SET full_name=?, telegram_id=?, role=?, salary_type=?,
-               salary_schedule=?, base_salary=?, is_active=?, updated_at=? WHERE emp_id=?""",
-            (nama, int(tg) if tg else None, "admin" if peran == "admin" else "karyawan",
-             "mingguan" if tipe == "mingguan" else "bulanan", jadwal.strip() or "1",
-             int(digits), 1 if aktif == "1" else 0, db.now_str(), lama),
-        )
-        c.commit()
-    _sync_slip_draft_web(lama)
-    kode = db.valid_emp_id(emp_id)
-    if not kode:
-        return _redir_karyawan(("err", "Data tersimpan, tapi ID baru tidak valid — ID tidak diubah."))
-    if kode != lama:
-        ok, pesan = db.rename_emp_id(lama, kode)
-        if not ok:
-            return _redir_karyawan(("err", f"Data tersimpan, tapi ID gagal diubah: {pesan}"))
-        return _redir_karyawan(("ok", f"Data {nama} tersimpan, {pesan}"))
-    return _redir_karyawan(("ok", f"Data {nama} ({kode}) tersimpan."))
-
+async def web_karyawan_simpan(request: Request):
+    """Dinonaktifkan: Data karyawan dikelola lewat bot Telegram."""
+    return RedirectResponse(
+        "/dashboard?info=" + "Data karyawan sekarang lewat bot Telegram", status_code=303)
 
 @app.post("/dashboard/karyawan/nama")
-async def web_karyawan_nama(request: Request, emp_id: str = Form(...), nama: str = Form(...)):
-    import dashboard_web as w
-    if not w._cek_sesi(request):
-        return RedirectResponse("/dashboard/masuk", status_code=303)
-    with db.get_conn() as c:
-        c.execute("UPDATE employees SET full_name=?, updated_at=? WHERE emp_id=?",
-                  (nama.strip(), db.now_str(), emp_id))
-        c.commit()
-    return RedirectResponse("/dashboard/karyawan", status_code=303)
-
+async def web_karyawan_nama(request: Request):
+    """Dinonaktifkan: Nama karyawan dikelola lewat bot Telegram."""
+    return RedirectResponse(
+        "/dashboard?info=" + "Nama karyawan sekarang lewat bot Telegram", status_code=303)
 
 @app.post("/dashboard/karyawan/gaji")
-async def web_karyawan_gaji(request: Request, emp_id: str = Form(...), tipe: str = Form("bulanan"),
-                            jadwal: str = Form("1"), gaji: str = Form("0")):
-    import dashboard_web as w
-    if not w._cek_sesi(request):
-        return RedirectResponse("/dashboard/masuk", status_code=303)
-    digits = "".join(ch for ch in gaji if ch.isdigit()) or "0"
-    with db.get_conn() as c:
-        c.execute("""UPDATE employees SET salary_type=?, salary_schedule=?, base_salary=?,
-                     updated_at=? WHERE emp_id=?""",
-                  (tipe, jadwal.strip(), int(digits), db.now_str(), emp_id))
-        c.commit()
-    _sync_slip_draft_web(emp_id)
-    return RedirectResponse("/dashboard/karyawan", status_code=303)
-
+async def web_karyawan_gaji(request: Request):
+    """Dinonaktifkan: Gaji karyawan dikelola lewat bot Telegram."""
+    return RedirectResponse(
+        "/dashboard?info=" + "Gaji karyawan sekarang lewat bot Telegram", status_code=303)
 
 @app.post("/dashboard/toko/simpan")
-async def web_toko_simpan(request: Request, kode: str = Form(...), nama: str = Form(...),
-                          url: str = Form(...), ip: str = Form("")):
-    import dashboard_web as w
-    if not w._cek_sesi(request):
-        return RedirectResponse("/dashboard/masuk", status_code=303)
-    db.save_shop(kode, nama, url, ip_ranges=ip.replace(" ", ""))
-    return RedirectResponse("/dashboard/toko", status_code=303)
-
+async def web_toko_simpan(request: Request):
+    """Dinonaktifkan: Toko dikelola lewat bot Telegram."""
+    return RedirectResponse(
+        "/dashboard?info=" + "Toko sekarang lewat bot Telegram", status_code=303)
 
 @app.post("/dashboard/aturan/simpan")
 async def web_aturan_simpan(request: Request, cutoff: str = Form(...), early: str = Form(...),

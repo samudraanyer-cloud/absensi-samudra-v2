@@ -147,6 +147,11 @@ Harusnya muncul Langkah 1 dari 5 - Identitas & Alamat. Bila yang muncul
 permintaan sandi admin, server sudah pernah dipasang: masukkan ADMIN_PASS
 dari /opt/absensi-v2/.env. Kode pemasangan hanya untuk pemasangan awal.
 
+Mau melihat settingan yang sudah tersimpan? Di wizard klik
+"Ringkasan terpasang": token bot, ID admin, channel, daftar cabang,
+aturan bonus, dan status server ditampilkan dengan sensor (sebagian
+disembunyikan). Tambah cabang ada di langkah 3 tombol "+ Tambah cabang".
+
 Langkah 4 - Isi 5 langkah wizard
 --------------------------------
 

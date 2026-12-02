@@ -10,6 +10,8 @@ import secrets
 from datetime import datetime
 from typing import Optional
 
+from urllib.parse import quote
+
 from fastapi import Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
@@ -357,13 +359,13 @@ def _layout(judul: str, isi: str) -> str:
         return f'<a{kelas} href="{_U(jalur)}">{teks}</a>'
 
     aktif = _AKTIF.split(" ")[0].lower()
+    # Data karyawan/kasbon/lembur/toko dikelola lewat bot Telegram; web hanya
+    # ringkasan, aturan bonus, panel teknis, dan tautan ke wizard pemasangan.
     navigasi = "".join([
         tautan("/dashboard", "🏠 Ringkasan", "dashboard", aktif),
-        tautan("/dashboard/karyawan", "👥 Karyawan", "karyawan", aktif),
-        tautan("/dashboard/kasbon", "💸 Kasbon", "kasbon", aktif),
-        tautan("/dashboard/lembur", "🌙 Lembur", "lembur", aktif),
-        tautan("/dashboard/toko", "🔗 Toko", "toko", aktif),
         tautan("/dashboard/aturan", "⚙️ Aturan", "aturan", aktif),
+        tautan("/panel", "🧰 Panel", "panel", aktif),
+        tautan("/setup", "🧭 Wizard", "setup", aktif),
     ])
     menu = "" if aktif == "masuk" else (
         f'<nav aria-label="Navigasi utama">{navigasi}'
@@ -532,12 +534,9 @@ def dashboard_ringkasan(request: Request) -> HTMLResponse:
       <a href="{_U('/panel/')}"><span class="pintu-icon">🧰</span>
         <span class="pintu-body"><strong>Panel Admin</strong>
         <small>Berkas, Database, Menu Bot, Log, Backup, Diagnosa</small></span></a>
-      <a href="{_U('/dashboard/karyawan')}"><span class="pintu-icon">👥</span>
-        <span class="pintu-body"><strong>Karyawan</strong>
-        <small>Peran, gaji pokok, saldo bonus, HP terdaftar</small></span></a>
-      <a href="{_U('/dashboard/kasbon')}"><span class="pintu-icon">💸</span>
-        <span class="pintu-body"><strong>Kasbon</strong>
-        <small>Menunggu, disetujui, lunas</small></span></a>
+      <a href="{_U('/setup')}"><span class="pintu-icon">🧭</span>
+        <span class="pintu-body"><strong>Wizard Pemasangan</strong>
+        <small>Identitas, Telegram, cabang, jam &amp; bonus</small></span></a>
       <a href="{_U('/dashboard/aturan')}"><span class="pintu-icon">⚙️</span>
         <span class="pintu-body"><strong>Aturan Bonus</strong>
         <small>Cutoff, nominal, jendela waktu</small></span></a>
@@ -568,365 +567,32 @@ def _flash(request: Request) -> str:
 
 
 def dashboard_karyawan(request: Request) -> HTMLResponse:
-    global _AKTIF
-    _AKTIF = "karyawan"
-    if not _cek_sesi(request):
-        return RedirectResponse(_U("/dashboard/masuk"), status_code=303)
-    emps = db.list_employees(include_inactive=True)
-    kartu = ""
-    for e in emps:
-        eid = html.escape(e["emp_id"])
-        tipe = (e["salary_type"] or "bulanan")
-        kartu += f"""
-    <section class="emp">
-      <div class="emp-head">
-        <div class="emp-title">
-          <span class="emp-id">{eid}</span>
-          <b class="emp-name">{html.escape(e['full_name'])}</b>
-          <span class="pill {'ok' if e['is_active'] else 'wait'}">{'Aktif' if e['is_active'] else 'Nonaktif'}</span>
-          <span class="pill neutral">{html.escape(str(e['role']))}</span>
-        </div>
-        <div class="emp-meta">
-          <span class="meta-chip">💰 Bonus <b>{_rp(e['bonus_balance'])}</b></span>
-          <span class="meta-chip">✈️ Telegram <b>{e['telegram_id'] or 'belum terhubung'}</b></span>
-        </div>
-      </div>
-      <div class="emp-block">
-        <p class="block-title">Atur saldo bonus</p>
-        <form method="post" action="/dashboard/karyawan/bonus" class="emp-form">
-          <input type="hidden" name="emp_id" value="{eid}">
-          <label>Mode<select name="mode">
-            <option value="tambah">Tambah</option>
-            <option value="kurang">Kurangi</option>
-            <option value="set">Set saldo</option>
-          </select></label>
-          <label>Nominal<input name="nominal" placeholder="mis. 25000" inputmode="numeric" size="10" required></label>
-          <label>Keterangan<input name="keterangan" placeholder="opsional" size="18"></label>
-          <div class="form-action"><button class="ghost" type="submit">Simpan bonus</button></div>
-        </form>
-      </div>
-      <div class="emp-block">
-        <p class="block-title">Data karyawan</p>
-        <form method="post" action="/dashboard/karyawan/simpan" class="emp-form">
-          <input type="hidden" name="emp_id_lama" value="{eid}">
-          <label>ID karyawan<input name="emp_id" value="{eid}" required maxlength="20"></label>
-          <label>Nama<input name="nama" value="{html.escape(e['full_name'])}" required></label>
-          <label>Peran<select name="peran">
-            <option value="karyawan"{' selected' if e['role'] == 'karyawan' else ''}>karyawan</option>
-            <option value="admin"{' selected' if e['role'] == 'admin' else ''}>admin</option>
-          </select></label>
-          <label>Telegram ID<input name="telegram" value="{e['telegram_id'] or ''}" placeholder="kosong = belum" inputmode="numeric"></label>
-          <label>Tipe gaji<select name="tipe">
-            <option value="bulanan"{' selected' if tipe == 'bulanan' else ''}>bulanan</option>
-            <option value="mingguan"{' selected' if tipe == 'mingguan' else ''}>mingguan</option>
-          </select></label>
-          <label>Jadwal<input name="jadwal" value="{html.escape(str(e['salary_schedule'] or '1'))}" size="4"></label>
-          <label>Gaji pokok<input name="gaji" value="{int(e['base_salary'] or 0)}" inputmode="numeric"></label>
-          <label>Status<select name="aktif">
-            <option value="1"{' selected' if e['is_active'] else ''}>aktif</option>
-            <option value="0"{' selected' if not e['is_active'] else ''}>nonaktif</option>
-          </select></label>
-          <div class="form-action"><button type="submit">💾 Simpan</button></div>
-        </form>
-      </div>
-    </section>"""
-    if not emps:
-        kartu = "<div class='card'><p class='hint' style='margin:0'>Belum ada karyawan.</p></div>"
-    isi = f"""
-    {_flash(request)}
-    <div class="page-head">
-      <div>
-        <p class="eyebrow">Data master</p>
-        <h2 class="page-title">Karyawan</h2>
-        <p class="page-sub">Kelola identitas, peran, gaji pokok, dan saldo bonus karyawan.</p>
-      </div>
-      <div class="page-meta">👥 {len(emps)} karyawan</div>
-    </div>
-    <h2>Tambah karyawan (ID manual)</h2>
-    <div class="card">
-      <form method="post" action="/dashboard/karyawan/tambah" class="form-grid">
-        <label>ID karyawan<input name="emp_id" placeholder="ID, mis. RARA" maxlength="20" required></label>
-        <label>Nama<input name="nama" placeholder="Nama karyawan" required></label>
-        <label>Peran<select name="peran">
-          <option value="karyawan">karyawan</option><option value="admin">admin</option>
-        </select></label>
-        <label>Tipe gaji<select name="tipe">
-          <option value="bulanan">bulanan</option><option value="mingguan">mingguan</option>
-        </select></label>
-        <label>Jadwal<input name="jadwal" placeholder="1" value="1"></label>
-        <label>Gaji pokok<input name="gaji" placeholder="0" value="0"></label>
-        <label>Telegram ID<input name="telegram" placeholder="Telegram ID (opsional)"></label>
-        <div class="form-action"><button type="submit">Tambah karyawan</button></div>
-      </form>
-      <div class="hint">ID diisi manual dan mudah diingat (huruf/angka, 2–20 karakter, mis. <b>RARA</b>,
-      <b>KASIR1</b>, <b>TULUS</b>). ID ini yang mengikat absen, gaji, bonus, dan akun Telegram.</div>
-    </div>
-    <h2>Daftar karyawan <span class="count-badge">{len(emps)}</span></h2>
-    {kartu}
-    <p class="hint">Ubah kolom mana pun lalu tekan <b>💾 Simpan</b> — termasuk mengganti ID
-    (riwayat absen/gaji/bonus ikut pindah). Gaji hanya tampil di dashboard admin.</p>
-    """
-    return HTMLResponse(_layout("Karyawan", isi))
-
+    """Halaman Karyawan dihapus: pengelolaan lewat bot Telegram."""
+    dari = _U("/dashboard")
+    return RedirectResponse(dari + "?info=" + quote(
+        "Karyawan sekarang dikelola lewat bot Telegram (Panel Admin)."),
+        status_code=303)
 
 def dashboard_toko(request: Request) -> HTMLResponse:
-    global _AKTIF
-    _AKTIF = "toko"
-    if not _cek_sesi(request):
-        return RedirectResponse(_U("/dashboard/masuk"), status_code=303)
-    shops = db.list_shops(aktif_saja=False)
-    baris = "".join(
-        f"""<tr>
-          <td><span class="emp-id">{html.escape(s['shop_code'])}</span></td>
-          <td>
-            <form method="post" action="/dashboard/toko/simpan" class="shop-form">
-              <input type="hidden" name="kode" value="{html.escape(s['shop_code'])}">
-              <label>Nama toko<input name="nama" value="{html.escape(s['shop_name'])}"></label>
-              <label>URL absen<input name="url" value="{html.escape(s['agent_url'])}" placeholder="http://192.168.x.x:8000"></label>
-              <label>Penanda IP<input name="ip" value="{html.escape(s['ip_ranges'] or '')}" placeholder="192.168.5.0/24,..."></label>
-              <div class="form-action"><button type="submit">Simpan</button></div>
-            </form>
-          </td>
-        </tr>""" for s in shops) or \
-        "<tr><td colspan='2' class='empty'>Belum ada lokasi absen.</td></tr>"
-    isi = f"""
-    <div class="page-head">
-      <div>
-        <p class="eyebrow">Konfigurasi</p>
-        <h2 class="page-title">Toko &amp; Lokasi Absen</h2>
-        <p class="page-sub">Atur nama toko, alamat agent absen, dan penanda jaringan IP.</p>
-      </div>
-      <div class="page-meta">🔗 {len(shops)} lokasi</div>
-    </div>
-    <h2>Tambah lokasi</h2>
-    <div class="card">
-      <form method="post" action="/dashboard/toko/simpan" class="form-grid">
-        <label>Kode toko<input name="kode" placeholder="TOKO3" required></label>
-        <label>Nama toko<input name="nama" placeholder="Nama toko" required></label>
-        <label>URL absen<input name="url" placeholder="http://192.168.x.x:8000" required></label>
-        <label>Penanda IP<input name="ip" placeholder="192.168.x.0/24"></label>
-        <div class="form-action"><button type="submit">Tambah lokasi</button></div>
-      </form>
-      <div class="hint">Penanda IP boleh dikosongkan jika lokasi tidak dibatasi jaringan tertentu.</div>
-    </div>
-    <h2>Lokasi absen (tidak bisa dihapus, hanya diubah)</h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th>Kode</th><th>Nama / URL absen / penanda IP</th></tr></thead>
-      <tbody>{baris}</tbody>
-    </table></div>
-    """
-    return HTMLResponse(_layout("Toko", isi))
-
+    """Halaman Toko dihapus: pengelolaan lewat bot Telegram."""
+    dari = _U("/dashboard")
+    return RedirectResponse(dari + "?info=" + quote(
+        "Toko sekarang dikelola lewat bot Telegram (Panel Admin)."),
+        status_code=303)
 
 def dashboard_lembur(request: Request) -> HTMLResponse:
-    global _AKTIF
-    _AKTIF = "lembur"
-    """Akuntansi lembur: saldo belum dibayar + riwayat per orang."""
-    if not _cek_sesi(request):
-        return RedirectResponse(_U("/dashboard/masuk"), status_code=303)
-
-    hari = db.now_wib().strftime("%Y-%m-%d")
-    bulan = hari[:7]
-    rules = db.get_lembur_rules()
-    saldo = db.ringkasan_saldo_lembur()
-    rincian = db.rincian_saldo_lembur()
-    hari_ini = db.lembur_hari(hari)
-    bulan_ini = db.lembur_bulan(bulan)
-
-    lbl = {"BELUM": "belum diputuskan", "TUNAI": "tunai", "SALDO": "saldo lembur"}
-    baris_saldo = "".join(
-        f"<tr><td><div class='cell-name'>{html.escape(r['full_name'] or r['emp_id'])}</div></td>"
-        f"<td><span class='mono muted'>{html.escape(r['emp_id'])}</span></td>"
-        f"<td class='num'>{r['hari']} hari</td>"
-        f"<td class='num strong'>{_rp(r['total'])}</td></tr>"
-        for r in rincian) or "<tr><td colspan='4' class='empty'>Belum ada saldo lembur</td></tr>"
-
-    baris_hari = "".join(
-        f"<tr><td><div class='cell-name'>{html.escape(r['full_name'] or r['emp_id'])}</div></td>"
-        f"<td class='num strong'>{_rp(r['nominal'])}</td>"
-        f"<td><span class='pill neutral'>{html.escape(lbl.get(r['dibayar'], r['dibayar']))}</span></td></tr>"
-        for r in hari_ini) or "<tr><td colspan='3' class='empty'>Belum ada lembur hari ini</td></tr>"
-
-    baris_bulan = "".join(
-        f"<tr><td class='nowrap muted'>{html.escape(r['lembur_date'])}</td>"
-        f"<td><div class='cell-name'>{html.escape(r['full_name'] or r['emp_id'])}</div></td>"
-        f"<td class='num strong'>{_rp(r['nominal'])}</td>"
-        f"<td><span class='pill neutral'>{html.escape(lbl.get(r['dibayar'], r['dibayar']))}</span></td></tr>"
-        for r in bulan_ini) or "<tr><td colspan='4' class='empty'>Belum ada lembur bulan ini</td></tr>"
-
-    total_bulan = sum(int(r["nominal"] or 0) for r in bulan_ini)
-    tunai_bulan = sum(int(r["nominal"] or 0) for r in bulan_ini if r["dibayar"] == "TUNAI")
-    isi = f"""
-    <div class="page-head">
-      <div>
-        <p class="eyebrow">Penggajian</p>
-        <h2 class="page-title">Lembur</h2>
-        <p class="page-sub">Pantau saldo lembur yang belum dibayar dan riwayat bulan berjalan.</p>
-      </div>
-      <div class="page-meta">🌙 Periode {bulan}</div>
-    </div>
-    <div class="grid">
-      <div class="kpi">
-        <div class="kpi-top"><span class="kpi-icon">💤</span>
-        <span class="kpi-label">Saldo lembur belum dibayar</span></div>
-        <b class="kpi-value">{_rp(saldo['total'])}</b>
-        <span class="kpi-note">kewajiban lembur berjalan</span>
-      </div>
-      <div class="kpi sky">
-        <div class="kpi-top"><span class="kpi-icon">👥</span>
-        <span class="kpi-label">Karyawan bersaldo</span></div>
-        <b class="kpi-value">{saldo['orang']}</b>
-        <span class="kpi-note">orang memiliki saldo</span>
-      </div>
-      <div class="kpi violet">
-        <div class="kpi-top"><span class="kpi-icon">📌</span>
-        <span class="kpi-label">Lembur hari ini</span></div>
-        <b class="kpi-value">{len(hari_ini)}</b>
-        <span class="kpi-note">orang tercatat lembur</span>
-      </div>
-      <div class="kpi amber">
-        <div class="kpi-top"><span class="kpi-icon">📈</span>
-        <span class="kpi-label">Total lembur bulan ini</span></div>
-        <b class="kpi-value">{_rp(total_bulan)}</b>
-        <span class="kpi-note">tunai {_rp(tunai_bulan)}</span>
-      </div>
-    </div>
-    <div class="card">
-      <p class="block-title">Ketentuan lembur</p>
-      <div class="note-grid">
-        <div><span>Nominal per hari</span><b>{_rp(rules.get('nominal') or 0)}</b></div>
-        <div><span>Batas libur → lembur</span><b>{(rules.get('batas_ganti') or '10:00:00')[:5]} WIB</b></div>
-        <div><span>Pertanyaan pembayaran</span><b>{(rules.get('jam_tanya') or '21:00:00')[:5]} WIB</b></div>
-      </div>
-      <p class="hint">Nominal dihitung per hari lembur, bukan per jam. Saldo lembur otomatis
-      dibayar saat gaji diserahkan.</p>
-    </div>
-    <h2>Saldo lembur per karyawan (belum dibayar)</h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th>Nama</th><th>ID</th><th>Hari</th><th>Saldo</th></tr></thead>
-      <tbody>{baris_saldo}</tbody>
-    </table></div>
-    <h2>Lembur hari ini</h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th>Nama</th><th>Nominal</th><th>Status bayar</th></tr></thead>
-      <tbody>{baris_hari}</tbody>
-    </table></div>
-    <h2>Riwayat bulan ini <span class="count-badge">{len(bulan_ini)} hari</span></h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th>Tanggal</th><th>Nama</th><th>Nominal</th><th>Status</th></tr></thead>
-      <tbody>{baris_bulan}</tbody>
-    </table></div>
-    """
-    return HTMLResponse(_layout("Lembur", isi))
-
+    """Halaman Lembur dihapus: pengelolaan lewat bot Telegram."""
+    dari = _U("/dashboard")
+    return RedirectResponse(dari + "?info=" + quote(
+        "Lembur sekarang dikelola lewat bot Telegram (Panel Admin)."),
+        status_code=303)
 
 def dashboard_kasbon(request: Request) -> HTMLResponse:
-    global _AKTIF
-    _AKTIF = "kasbon"
-    if not _cek_sesi(request):
-        return RedirectResponse(_U("/dashboard/masuk"), status_code=303)
-    emps = db.list_employees(include_inactive=False)
-    r = db.ringkasan_kasbon()
-    riwayat = db.riwayat_kasbon_semua(50)
-
-    opsi = "".join(
-        f"<option value=\"{html.escape(e['emp_id'])}\">"
-        f"{html.escape(e['emp_id'])} • {html.escape(e['full_name'])}"
-        f" ({_rp(db.total_kasbon_aktif(e['emp_id']))})</option>"
-        for e in emps
-    ) or "<option value=\"\">Belum ada karyawan aktif</option>"
-
-    label_status = {"approved": ("aktif", "ok"), "pending": ("menunggu", "wait"),
-                    "settled": ("lunas", "ok"), "rejected": ("ditolak", "bad")}
-    baris = ""
-    for x in riwayat:
-        lbl, cls = label_status.get(x["status"], (x["status"], "wait"))
-        hapus = ""
-        if x["status"] in ("approved", "pending"):
-            kid = x["id"]
-            hapus = (
-                f"<details class=\"row-actions\"><summary>Ubah</summary>"
-                f"<form method=\"post\" action=\"/dashboard/kasbon/ubah\" class=\"row-edit\">"
-                f"<input type=\"hidden\" name=\"id\" value=\"{kid}\">"
-                f"<input name=\"nominal\" value=\"{x['amount']}\" inputmode=\"numeric\" "
-                f"size=\"10\" required title=\"Nominal\" aria-label=\"Nominal kasbon\">"
-                f"<input name=\"keterangan\" placeholder=\"Keterangan (boleh kosong)\" "
-                f"value=\"{html.escape(x['reason'] or '')}\" size=\"18\" aria-label=\"Keterangan kasbon\">"
-                f"<button class=\"ghost\" type=\"submit\">Simpan</button></form></details>"
-                f"<form method=\"post\" action=\"/dashboard/kasbon/hapus\" class=\"row-delete\" "
-                f"onsubmit=\"return confirm('Hapus kasbon {_rp(x['amount'])} ini?')\">"
-                f"<input type=\"hidden\" name=\"id\" value=\"{kid}\">"
-                f"<button class=\"danger\" type=\"submit\">Hapus</button></form>")
-        baris += (
-            f"<tr><td class=\"nowrap muted\">{(x['created_at'] or '')[:16].replace('T', ' ')}</td>"
-            f"<td><div class=\"cell-name\">{html.escape(x['full_name'] or x['emp_id'])}</div>"
-            f"<div class=\"cell-sub mono\">{html.escape(x['emp_id'])}</div></td>"
-            f"<td class=\"num strong\">{_rp(x['amount'])}</td>"
-            f"<td class=\"clamp\">{html.escape(x['reason'] or '—')}</td>"
-            f"<td><span class=\"pill {cls}\">{lbl}</span></td>"
-            f"<td><div class=\"actions\">{hapus}</div></td></tr>"
-        )
-    if not baris:
-        baris = "<tr><td colspan='6' class='empty'>Belum ada kasbon tercatat.</td></tr>"
-
-    isi = f"""
-    {_flash(request)}
-    <div class="page-head">
-      <div>
-        <p class="eyebrow">Keuangan</p>
-        <h2 class="page-title">Kasbon</h2>
-        <p class="page-sub">Catat pinjaman karyawan dan pantau status pelunasannya.</p>
-      </div>
-      <div class="page-meta">💸 {r['aktif_jumlah']} transaksi aktif</div>
-    </div>
-    <div class="grid">
-      <div class="kpi rose">
-        <div class="kpi-top"><span class="kpi-icon">💸</span>
-        <span class="kpi-label">Kasbon aktif</span></div>
-        <b class="kpi-value">{_rp(r['aktif_total'])}</b>
-        <span class="kpi-note">total pinjaman berjalan</span>
-      </div>
-      <div class="kpi amber">
-        <div class="kpi-top"><span class="kpi-icon">👥</span>
-        <span class="kpi-label">Karyawan berutang</span></div>
-        <b class="kpi-value">{r['orang_berutang']}</b>
-        <span class="kpi-note">orang memiliki kasbon</span>
-      </div>
-      <div class="kpi sky">
-        <div class="kpi-top"><span class="kpi-icon">🧾</span>
-        <span class="kpi-label">Transaksi aktif</span></div>
-        <b class="kpi-value">{r['aktif_jumlah']}</b>
-        <span class="kpi-note">belum dilunasi</span>
-      </div>
-      <div class="kpi">
-        <div class="kpi-top"><span class="kpi-icon">✅</span>
-        <span class="kpi-label">Sudah dilunasi</span></div>
-        <b class="kpi-value">{_rp(r['lunas_total'])}</b>
-        <span class="kpi-note">akumulasi pelunasan</span>
-      </div>
-    </div>
-    <h2>Input kasbon</h2>
-    <div class="card">
-      <form method="post" action="/dashboard/kasbon/tambah" class="form-grid form-grid-3">
-        <label>Karyawan<select name="emp_id" required>{opsi}</select></label>
-        <label>Nominal<input name="nominal" placeholder="Nominal, mis. 100000" inputmode="numeric" required></label>
-        <label>Keterangan<input name="keterangan" placeholder="Keterangan (boleh kosong)"></label>
-        <div class="form-action"><button type="submit">💸 Simpan Kasbon</button></div>
-      </form>
-      <div class="hint">Nominal angka saja (titik/koma diabaikan). Keterangan boleh dikosongkan.
-      Kasbon langsung <b>disetujui</b> dan dipotong saat gaji diserahkan.</div>
-    </div>
-    <h2>Riwayat kasbon <span class="count-badge">50 terbaru</span></h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th>Tanggal</th><th>Karyawan</th><th>Nominal</th><th>Keterangan</th>
-        <th>Status</th><th>Aksi</th></tr></thead>
-      <tbody>{baris}</tbody>
-    </table></div>
-    <p class="hint">Tombol <b>Ubah</b> / <b>Hapus</b> hanya untuk kasbon yang belum dilunasi lewat gaji.
-    Nominal diisi angka saja; keterangan boleh dikosongkan.</p>
-    """
-    return HTMLResponse(_layout("Kasbon", isi))
-
+    """Halaman Kasbon dihapus: pengelolaan lewat bot Telegram."""
+    dari = _U("/dashboard")
+    return RedirectResponse(dari + "?info=" + quote(
+        "Kasbon sekarang dikelola lewat bot Telegram (Panel Admin)."),
+        status_code=303)
 
 def dashboard_aturan(request: Request) -> HTMLResponse:
     global _AKTIF

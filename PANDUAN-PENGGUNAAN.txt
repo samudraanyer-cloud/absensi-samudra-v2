@@ -230,3 +230,20 @@ publik.
    PANDUAN-INSTALASI.md (PANDUAN-INSTALASI.md).
 4. Untuk penjelasan lengkap setiap menu dan alur data, buka
    PRESENTASI-ABSENSI-V2.md (PRESENTASI-ABSENSI-V2.md).
+
+Web hanya untuk memantau, bukan mengisi data
+--------------------------------------------
+
+Dashboard web sekarang berisi: Ringkasan, Aturan Bonus, Panel, dan tautan
+Wizard. Halaman Karyawan, Kasbon, Lembur, dan Toko sudah dihapus dari web
+(tautan lama otomatis dialihkan ke Ringkasan) karena pengisian data dilakukan
+lewat bot Telegram:
+
+- tambah/ubah karyawan, gaji, bonus  -> Panel Admin > Karyawan
+- kasbon                             -> Panel Admin > Kasbon
+- lembur                             -> Panel Admin > Lembur
+- toko/cabang                        -> Panel Admin > Link Absen / Cabang
+
+Wizard (/setup) bisa dibuka dari dashboard lewat tombol "Wizard" di menu atas
+atau pintu cepat "Wizard Pemasangan".
+

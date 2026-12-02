@@ -31,6 +31,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +83,54 @@ BATAS_UANG = 10_000_000
 # =====================================================================
 def e(v: Any) -> str:
     return html.escape("" if v is None else str(v), quote=True)
+
+
+def sensor(nilai: str, depan: int = 3, belakang: int = 3,
+           tengah: int | None = None) -> str:
+    """Samarkan nilai sensitif untuk ditampilkan di HTML.
+
+    Nilai pendek tidak diberi petunjuk apa pun (selalu ``•••``). Untuk token
+    dipakai ``depan=0`` sehingga muncul enam titik sebelum empat karakter akhir.
+    """
+    teks = str(nilai or "")
+    try:
+        depan = max(0, int(depan))
+        belakang = max(0, int(belakang))
+    except (TypeError, ValueError):
+        depan, belakang = 3, 3
+    if len(teks) < depan + belakang + 2:
+        return "•••"
+    if tengah is None:
+        tengah = 6 if depan == 0 else 4
+    try:
+        jumlah_tengah = max(1, int(tengah))
+    except (TypeError, ValueError):
+        jumlah_tengah = 4
+    awal = teks[:depan]
+    akhir = teks[-belakang:] if belakang else ""
+    return awal + ("•" * jumlah_tengah) + akhir
+
+
+def _sensor_id(nilai: str) -> str:
+    """Sensor ID Telegram dengan tiga titik di tengah (mis. 1898•••502)."""
+    teks = str(nilai or "").strip()
+    if not teks:
+        return "-"
+    depan = 5 if teks.startswith("-100") else 4
+    return sensor(teks, depan, 3, tengah=3)
+
+
+def _jam_ringkas(nilai: Any) -> str:
+    teks = str(nilai or "").strip()
+    return teks[:5] if len(teks) >= 5 else (teks or "-")
+
+
+def _uang_ringkas(nilai: Any) -> str:
+    try:
+        angka = int(nilai or 0)
+    except (TypeError, ValueError):
+        return "-"
+    return "Rp " + f"{angka:,}".replace(",", ".")
 
 
 def _pesan(exc: BaseException) -> str:
@@ -371,6 +420,8 @@ def _cookie_set(resp: Response, tok: str) -> None:
 def _bentuk_cabang_dari_db(shops: list[dict[str, Any]]) -> list[dict[str, str]]:
     hasil: list[dict[str, str]] = []
     for s in shops:
+        if str(s.get("shop_code") or "").upper() in ("TEMPAT_LAIN",):
+            continue          # penanda "dari tempat lain", bukan cabang
         ip_ts, cidr = "", ""
         for bagian in str(s.get("ip_ranges") or "").split(","):
             bagian = bagian.strip()
@@ -692,7 +743,7 @@ def _simpan_shops(d: dict[str, Any]) -> list[str]:
     if d["topologi"] == "1":
         db.save_shop(d["kode_toko"], d["nama_toko"], d["url_absen"],
                      is_active=1, ip_ranges=d["ip_jaringan"])
-        dipakai = {d["kode_toko"]}
+        dipakai = {d["kode_toko"]} | {"TEMPAT_LAIN"}
     else:
         pusat = (d.get("ip_akses") or "").strip() or _ip_lan_utama()
         for row in d["cabang"]:
@@ -702,7 +753,7 @@ def _simpan_shops(d: dict[str, Any]) -> list[str]:
                 url = f"http://{pusat}:{port}"
             penanda = ",".join(x for x in (row.get("ip_ts"), row.get("cidr")) if x)
             db.save_shop(row["kode"], row["nama"], url, is_active=1, ip_ranges=penanda)
-        dipakai = {row["kode"] for row in d["cabang"]}
+        dipakai = {row["kode"] for row in d["cabang"]} | {"TEMPAT_LAIN"}
 
     nonaktif: list[str] = []
     for s in db.list_shops(aktif_saja=True):
@@ -1255,6 +1306,7 @@ def _kerangka(judul: str, isi: str, *, refresh: int | None = None,
     tautan = ""
     if nav:
         tautan = ('<nav><a href="/setup/langkah/1">🧭 Wizard</a>'
+                  + '<a href="/setup/terpasang">📋 Ringkasan terpasang</a>'
                   + ('<a href="/dashboard">📊 Dashboard</a>' if mode == "panel" else "")
                   + '<a href="/setup/status">🩺 Status</a>'
                   + '<a href="/setup/keluar">🚪 Keluar</a></nav>')
@@ -1395,7 +1447,8 @@ beberapa kabel jaringan, jangan pilih IP yang tidak bisa dijangkau HP.</p></div>
 <div class="info">{''.join(info)}</div>
 <p class="petunjuk">Tailscale dipakai untuk menghubungkan box cabang ke server pusat.
 HP karyawan memakai alamat LAN.</p>
-</section><div class="aksi"><button class="utama" type="submit">Simpan &amp; Lanjut →</button></div></form>"""
+</section><div class="aksi"><button class="utama" type="submit">Simpan &amp; Lanjut →</button>
+<a class="tombol" href="/setup/terpasang">📋 Ringkasan terpasang</a></div></form>"""
     return _kerangka("Langkah 1 — Identitas", isi)
 
 
@@ -1504,7 +1557,9 @@ berada di toko.</p>
 </div>
 
 <div id="bagian-banyak" style="display:none">
-<h2>Daftar cabang</h2>
+<h2>Daftar cabang ({len(d.get("cabang") or [])} terdaftar)</h2>
+<p class="petunjuk">Tambahkan cabang baru di sini; setiap cabang butuh IP LAN box
+(dibuka HP karyawan) dan IP Tailscale box (dipakai pusat mengenali lokasi).</p>
 <div class="tabel-wrap" id="tabel-cabang"><table class="tabel">
 <thead><tr><th>Kode</th><th>Nama</th><th class="kolom-lan">IP LAN box</th>
 <th>IP Tailscale box</th><th>CIDR WiFi tambahan</th><th></th></tr></thead>
@@ -1690,6 +1745,7 @@ def _halaman_status(request: Request, refresh: int | None = None) -> HTMLRespons
 <section class="kartu"><h2>Alamat akses</h2><div class="info">{daftar_ip_html or '<div>IP tidak terdeteksi.</div>'}</div>
 <div class="aksi"><a class="tombol" href="{e(dash)}">Buka dashboard</a>
 {('<a class="tombol" href="'+e(bot)+'">Buka bot</a>') if bot else ''}
+<a class="tombol" href="/setup/terpasang">📋 Ringkasan terpasang</a>
 <a class="tombol" href="/setup/langkah/1">Kembali ke wizard</a></div></section>"""
     return HTMLResponse(_kerangka("Status Sistem", isi, refresh=refresh))
 
@@ -1721,6 +1777,268 @@ di langkah 5. Dashboard memakai sandi yang sama.</p></section>
 <li>Simpan sandi admin di tempat aman. Berkas <code>.env</code> berisi rahasia.</li></ol>
 <p class="catatan">Nama usaha: <b>{e(nama)}</b></p></section>"""
     return HTMLResponse(_kerangka("Selesai", isi, refresh=8))
+
+
+# =====================================================================
+# Ringkasan terpasang (baca saja)
+# =====================================================================
+def _ringkas_db(jumlah_toko: int | None = None) -> dict[str, Any]:
+    """Baca berkas DB sekali untuk kartu Karyawan & database."""
+    jalur = Path(getattr(db, "DB_PATH", str(APP_DIR / "absensi.db")))
+    hasil: dict[str, Any] = {
+        "ok": False, "path": str(jalur), "ukuran": 0,
+        "karyawan_aktif": 0, "absen_hari_ini": 0, "toko": 0, "pesan": "",
+    }
+    if not jalur.exists():
+        hasil["pesan"] = "tidak terbaca: berkas database belum ada"
+        return hasil
+    hari_ini = datetime.now(timezone(timedelta(hours=7))).strftime("%Y-%m-%d")
+    try:
+        hasil["ukuran"] = jalur.stat().st_size
+        with sqlite3.connect(f"file:{jalur}?mode=ro", uri=True, timeout=5) as conn:
+            hasil["karyawan_aktif"] = conn.execute(
+                "SELECT COUNT(*) FROM employees WHERE is_active = 1").fetchone()[0]
+            hasil["absen_hari_ini"] = conn.execute(
+                "SELECT COUNT(*) FROM attendances WHERE work_date = ?",
+                (hari_ini,)).fetchone()[0]
+            hasil["toko"] = conn.execute(
+                "SELECT COUNT(*) FROM shops").fetchone()[0]
+        if jumlah_toko is not None:
+            hasil["toko"] = int(jumlah_toko)
+        hasil["ok"] = True
+    except Exception as exc:  # noqa: BLE001
+        hasil["pesan"] = "tidak terbaca: " + _pesan(exc)
+    return hasil
+
+
+def _data_terpasang() -> dict[str, Any]:
+    """Kumpulkan semua data halaman ringkasan (panggilan berat maksimal 1x)."""
+    token = (_env_get("BOT_TOKEN") or "").strip()
+    token_ada = bool(token and token != "ISI_BOT_TOKEN_ANDA")
+    channel_id = (_env_get("CHANNEL_ID") or "").strip()
+    data: dict[str, Any] = {
+        "token": token, "token_ada": token_ada,
+        "channel_id": channel_id,
+        "bot": {"ok": False, "pesan": ""},
+        "channel": {"ok": False, "pesan": ""},
+        "shops": [], "shops_ok": False, "shops_pesan": "",
+        "bonus": {}, "bonus_ok": False, "bonus_pesan": "",
+        "waktu": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+    if token_ada:
+        try:
+            data["bot"] = uji_token(token)
+        except Exception as exc:  # noqa: BLE001
+            data["bot"] = {"ok": False, "pesan": f"gagal: {exc}"}
+        if data["bot"].get("ok") and channel_id:
+            try:
+                data["channel"] = uji_channel(
+                    channel_id, token, data["bot"].get("id"))
+            except Exception as exc:  # noqa: BLE001
+                data["channel"] = {"ok": False, "pesan": f"gagal: {exc}"}
+
+    try:
+        data["shops"] = db.list_shops(aktif_saja=False)
+        data["shops_ok"] = True
+    except Exception as exc:  # noqa: BLE001
+        data["shops_pesan"] = _pesan(exc)
+
+    try:
+        data["bonus"] = db.get_bonus_rules()
+        data["bonus_ok"] = True
+    except Exception as exc:  # noqa: BLE001
+        data["bonus_pesan"] = _pesan(exc)
+
+    jumlah_toko = len(data["shops"]) if data["shops_ok"] else None
+    data["database"] = _ringkas_db(jumlah_toko)
+
+    rc, out = _jalankan(["systemctl", "is-active", _service()], timeout=5)
+    status_layanan = ((out or "").strip().splitlines() or ["tidak diketahui"])[0]
+    data["layanan"] = {"nama": _service(), "status": status_layanan,
+                       "ok": status_layanan == "active"}
+    port = _port_draft()
+    data["port"] = {"nomor": port, "listen": _port_listen(port)}
+    data["python"] = os.sys.version.split()[0]
+    data["hostname"] = socket.gethostname()
+    data["ip"] = daftar_ip()
+    return data
+
+
+def _halaman_terpasang(request: Request) -> HTMLResponse:
+    d = _data_terpasang()
+    token = d["token"]
+    if d["token_ada"]:
+        token_tampil = sensor(token, depan=0, belakang=4)
+    else:
+        token_tampil = "belum diisi"
+
+    bot = d["bot"]
+    if bot.get("ok"):
+        bot_teks = (f"@{e(bot.get('username') or '?')} — "
+                    f"{e(bot.get('nama') or '?')}")
+    elif not d["token_ada"]:
+        bot_teks = "belum diisi"
+    else:
+        bot_teks = "tidak bisa dihubungi"
+        if bot.get("pesan"):
+            bot_teks += f' <span class="kecil">({e(bot.get("pesan"))})</span>'
+
+    admin_id = (_env_get("ADMIN_TG_ID") or "").strip()
+    if admin_id:
+        digit = len(re.sub(r"\D", "", admin_id))
+        admin_teks = f"{e(_sensor_id(admin_id))} · {digit} digit"
+    else:
+        admin_teks = "belum diisi"
+
+    if d["channel_id"]:
+        channel_teks = e(_sensor_id(d["channel_id"]))
+        chan = d["channel"]
+        if chan.get("ok") and chan.get("judul"):
+            channel_teks += f" · {e(chan.get('judul'))}"
+        elif d["token_ada"] and not chan.get("ok") and chan.get("pesan"):
+            channel_teks += f' <span class="kecil">({e(chan.get("pesan"))})</span>'
+    else:
+        channel_teks = "belum diisi"
+
+    test_mode = "AKTIF" if str(_env_get("TEST_MODE", "0")).strip().lower() in (
+        "1", "true", "yes", "on") else "nonaktif"
+    test_kelas = "pil ok" if test_mode == "AKTIF" else "pil"
+
+    nama_usaha = _env_get("NAMA_USAHA", "Samudra Fotokopi & Percetakan")
+    bot_url = _env_get("BOT_URL", "") or "-"
+    host_env = _env_get("HOST", "0.0.0.0") or "0.0.0.0"
+    port_env = _env_get("PORT", "8000") or "8000"
+    local_api = _env_get("LOCAL_API_BASE_URL", "") or "-"
+    dash = (_env_get("DASHBOARD_URL", "")
+            or f"http://{_ip_lan_utama()}:{_port_draft()}/dashboard")
+
+    # Toko & cabang
+    if d["shops_ok"]:
+        # TEMPAT_LAIN hanya penanda "dari tempat lain", bukan cabang sungguhan.
+        shops = [s for s in d["shops"]
+                 if str(s.get("shop_code") or "").upper() != "TEMPAT_LAIN"]
+        aktif = 0
+        baris_toko = []
+        for s in shops:
+            try:
+                aktif += 1 if int(s.get("is_active") or 0) == 1 else 0
+            except (TypeError, ValueError):
+                pass
+            status_toko = "aktif" if str(s.get("is_active") or "0") == "1" else "nonaktif"
+            kelas_toko = "pil ok" if status_toko == "aktif" else "pil"
+            baris_toko.append(
+                f'<tr><td data-label="Kode">{e(s.get("shop_code") or "-")}</td>'
+                f'<td data-label="Nama">{e(s.get("shop_name") or "-")}</td>'
+                f'<td data-label="Status"><span class="{kelas_toko}">{status_toko}</span></td>'
+                f'<td data-label="IP ranges">{e(s.get("ip_ranges") or "-")}</td>'
+                f'<td data-label="Agent URL">{e(s.get("agent_url") or "-")}</td></tr>')
+        if baris_toko:
+            tabel_toko = (
+                '<div class="tabel-wrap"><table class="tabel"><thead><tr>'
+                '<th>Kode</th><th>Nama</th><th>Status</th><th>IP ranges</th>'
+                '<th>Agent URL</th></tr></thead><tbody>'
+                + "".join(baris_toko) + "</tbody></table></div>")
+        else:
+            tabel_toko = '<p class="petunjuk">Belum ada cabang tersimpan.</p>'
+        toko_isi = (f'<p class="sub">{aktif} cabang aktif dari {len(shops)} tersimpan.</p>'
+                    + tabel_toko)
+    else:
+        toko_isi = (f'<p class="petunjuk">Data cabang tidak terbaca: '
+                    f'{e(d["shops_pesan"])}</p>')
+
+    # Aturan jam & bonus
+    b = d["bonus"] if d["bonus_ok"] else {}
+    if d["bonus_ok"]:
+        bonus_isi = f"""<div class="ringkas">
+<div><span>Cutoff Sen–Sab</span><span>{e(_jam_ringkas(b.get("cutoff_wd")))}</span></div>
+<div><span>Cutoff Minggu</span><span>{e(_jam_ringkas(b.get("cutoff_sun")))}</span></div>
+<div><span>Jam buka Sen–Sab</span><span>{e(_jam_ringkas(b.get("window_start_wd")))}</span></div>
+<div><span>Jam tutup Sen–Sab</span><span>{e(_jam_ringkas(b.get("window_end_wd")))}</span></div>
+<div><span>Jam buka Minggu</span><span>{e(_jam_ringkas(b.get("window_start_sun")))}</span></div>
+<div><span>Jam tutup Minggu</span><span>{e(_jam_ringkas(b.get("window_end_sun")))}</span></div>
+<div><span>Bonus datang awal Sen–Sab</span><span>{e(_uang_ringkas(b.get("early_bonus")))}</span></div>
+<div><span>Bonus datang awal Minggu</span><span>{e(_uang_ringkas(b.get("early_bonus_sun")))}</span></div>
+<div><span>Bonus juara 1</span><span>{e(_uang_ringkas(b.get("first_bonus")))}</span></div>
+<div><span>Bonus juara 2</span><span>{e(_uang_ringkas(b.get("second_bonus")))}</span></div>
+<div><span>Bonus juara 3</span><span>{e(_uang_ringkas(b.get("third_bonus")))}</span></div>
+</div>"""
+    else:
+        bonus_isi = (f'<p class="petunjuk">Aturan bonus tidak terbaca: '
+                     f'{e(d["bonus_pesan"])}</p>')
+
+    # Karyawan & database
+    dbd = d["database"]
+    if dbd.get("ok"):
+        db_isi = f"""<div class="ringkas">
+<div><span>Berkas DB</span><span>{e(dbd.get("path"))}</span></div>
+<div><span>Ukuran</span><span>{e(_ukuran_manusia(int(dbd.get("ukuran") or 0)))}</span></div>
+<div><span>Karyawan aktif</span><span>{e(dbd.get("karyawan_aktif", 0))}</span></div>
+<div><span>Absen hari ini (WIB)</span><span>{e(dbd.get("absen_hari_ini", 0))}</span></div>
+<div><span>Jumlah toko</span><span>{e(dbd.get("toko", 0))}</span></div>
+</div>"""
+    else:
+        db_isi = (f'<p class="petunjuk">Database tidak terbaca: '
+                  f'{e(dbd.get("pesan") or "tidak terbaca")}</p>')
+
+    # Server
+    layanan = d["layanan"]
+    kelas_layanan = "pil ok" if layanan.get("ok") else "pil bad"
+    ips = d["ip"]
+    ip_html = "".join(
+        f'<div><span class="pil">LAN</span><b>{e(ip)}</b></div>'
+        for ip in ips.get("lan", [])) + "".join(
+        f'<div><span class="pil">Tailscale</span><b>{e(ip)}</b></div>'
+        for ip in ips.get("tailscale", []))
+    if not ip_html:
+        ip_html = '<div><span class="pil bad">-</span> IP tidak terdeteksi</div>'
+    port = d["port"]
+    port_kelas = "pil ok" if port.get("listen") else "pil bad"
+    port_teks = "mendengarkan" if port.get("listen") else "TIDAK mendengarkan"
+    server_isi = f"""<div class="ringkas">
+<div><span>Nama layanan</span><span>{e(layanan.get("nama"))}</span></div>
+<div><span>Status layanan</span><span><span class="{kelas_layanan}">{e(layanan.get("status"))}</span></span></div>
+<div><span>Versi Python</span><span>{e(d.get("python"))}</span></div>
+<div><span>Nama host</span><span>{e(d.get("hostname"))}</span></div>
+<div><span>Port</span><span><span class="{port_kelas}">port {e(port.get("nomor"))} {e(port_teks)}</span></span></div>
+</div>
+<h2>Daftar IP</h2><div class="info">{ip_html}</div>"""
+
+    isi = f"""<div class="kepala"><p class="eyebrow">Konfigurasi tersimpan</p>
+<h1 class="judul">Ringkasan Terpasang</h1>
+<p class="sub">Nilai sensitif disamarkan. Diperbarui {e(d.get("waktu"))} WIB.</p></div>
+{_flash(request)}
+
+<section class="kartu"><h2>Identitas &amp; akses</h2><div class="ringkas">
+<div><span>Nama usaha</span><span>{e(nama_usaha)}</span></div>
+<div><span>URL bot</span><span>{e(bot_url)}</span></div>
+<div><span>Host : port</span><span>{e(host_env)} : {e(port_env)}</span></div>
+<div><span>Alamat LAN / API</span><span>{e(local_api)}</span></div>
+<div><span>Dashboard</span><span>{e(dash)}</span></div>
+</div><div class="aksi"><a class="tombol" href="{e(dash)}">Buka dashboard</a>
+<a class="tombol" href="/setup/status">Status layanan</a></div></section>
+
+<section class="kartu"><h2>Telegram</h2><div class="ringkas">
+<div><span>Token bot</span><span><span class="kode">{e(token_tampil)}</span></span></div>
+<div><span>Bot</span><span>{bot_teks}</span></div>
+<div><span>Admin ID</span><span>{admin_teks}</span></div>
+<div><span>Channel ID</span><span>{channel_teks}</span></div>
+<div><span>Mode uji</span><span><span class="{test_kelas}">{test_mode}</span></span></div>
+</div><p class="petunjuk">Token dan ID tidak pernah ditampilkan utuh di halaman ini.</p></section>
+
+<section class="kartu"><h2>Toko &amp; cabang</h2>{toko_isi}
+<div class="aksi"><a class="tombol" href="/setup/langkah/3">Kelola cabang (Langkah 3)</a></div></section>
+
+<section class="kartu"><h2>Aturan jam &amp; bonus</h2>{bonus_isi}
+<div class="aksi"><a class="tombol" href="/setup/langkah/4">Ubah (Langkah 4)</a></div></section>
+
+<section class="kartu"><h2>Karyawan &amp; database</h2>{db_isi}</section>
+
+<section class="kartu"><h2>Server</h2>{server_isi}</section>
+
+<div class="aksi"><a class="tombol" href="/setup/langkah/1">Kembali ke wizard</a>
+<a class="tombol" href="/setup/status">Status layanan</a></div>"""
+    return HTMLResponse(_kerangka("Ringkasan Terpasang", isi))
 
 
 # =====================================================================
@@ -1786,14 +2104,14 @@ async def setup_keluar(request: Request):
 # =====================================================================
 # Route: langkah
 # =====================================================================
-def _tolak_akses(request: Request) -> Response | None:
+def _tolak_akses(request: Request, *, selesai: bool = False) -> Response | None:
     if not _akses_ip_ok(request):
         return HTMLResponse(_kerangka(
             "Akses ditolak",
             '<section class="kartu"><h1 class="judul">Akses ditolak</h1>'
             '<p class="sub">Halaman pemasangan hanya bisa dibuka dari jaringan lokal.</p>'
             '</section>', nav=False), status_code=403)
-    if not _punya_akses(request):
+    if not _punya_akses(request) and not (selesai and _selesai_segar()):
         return RedirectResponse("/setup", status_code=303)
     return None
 
@@ -2260,6 +2578,25 @@ async def setup_terapkan(request: Request):
             "/setup/langkah/5?err=" + urllib.parse.quote(f"gagal menerapkan: {exc}"),
             status_code=303)
     return RedirectResponse("/setup/selesai", status_code=303)
+
+
+@router.get("/setup/terpasang", response_class=HTMLResponse)
+async def setup_terpasang(request: Request):
+    # Setelah restart sesi memori hilang; penanda .setup-selesai tetap boleh
+    # membuka ringkasan, sama seperti halaman /setup/selesai.
+    tolak = _tolak_akses(request, selesai=True)
+    if tolak:
+        return tolak
+    try:
+        return _halaman_terpasang(request)
+    except Exception as exc:  # noqa: BLE001
+        return HTMLResponse(_kerangka(
+            "Ringkasan Terpasang",
+            '<section class="kartu"><h1 class="judul">Ringkasan Terpasang</h1>'
+            f'<p class="sub">Sebagian data tidak terbaca: {e(exc)}</p>'
+            '<div class="aksi"><a class="tombol" href="/setup/status">Status</a>'
+            '<a class="tombol" href="/setup/langkah/1">Kembali ke wizard</a>'
+            '</div></section>'), status_code=200)
 
 
 @router.get("/setup/selesai", response_class=HTMLResponse)
