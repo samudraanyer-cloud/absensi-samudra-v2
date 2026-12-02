@@ -105,6 +105,9 @@ class AdminStates(StatesGroup):
     # Laporan keuangan: rentang custom (ketik tgl-bulan-tahun)
     keu_custom_mulai = State()
     keu_custom_selesai = State()
+    # Peringkat: rentang custom GerCep (ketik tgl-bulan-tahun)
+    rank_rentang_mulai = State()
+    rank_rentang_selesai = State()
 
 
 def fmt_rp(val: int | float | None) -> str:
@@ -6060,17 +6063,16 @@ def _kb_rank_tanggal(tanggal: str) -> InlineKeyboardMarkup:
     ]
     return InlineKeyboardMarkup(inline_keyboard=[
         tombol,
-        [InlineKeyboardButton(text="📊 Akumulasi 1 Minggu", callback_data="rank:p:7"),
-         InlineKeyboardButton(text="📊 1 Bulan", callback_data="rank:p:30")],
+        [InlineKeyboardButton(text="📊 Rentang", callback_data="rank:rg"),
+         InlineKeyboardButton(text="📊 1 Bulan", callback_data=f"rank:bl:{tanggal[:7]}")],
         [InlineKeyboardButton(text="⬅️ Peringkat", callback_data="admin:ranking")],
     ])
 
 
-def _teks_rank_akumulasi(s: dict) -> str:
-    mulai, selesai = _rentang_rank(s["periode"])
+def _teks_rank_akumulasi_rentang(mulai: str, selesai: str, judul: str) -> str:
+    """Isi tampilan akumulasi GerCep untuk sembarang rentang tanggal."""
     data = db.gercep_akumulasi_per_juara(mulai, selesai)
-    label_periode = dict((k, lbl) for k, lbl, _ in PERIODE_RANK).get(s["periode"], "1 Minggu")
-    baris = [f"<b>🥇 Akumulasi GerCep · {label_periode}</b>", GARIS,
+    baris = [f"<b>🥇 Akumulasi GerCep · {judul}</b>", GARIS,
              f"<code>{mulai}</code> s/d <code>{selesai}</code>",
              f"{data['jml_hari']} hari ada absen", ""]
     if not data["per_juara"]:
@@ -6088,6 +6090,18 @@ def _teks_rank_akumulasi(s: dict) -> str:
     baris.append("<i>Dihitung dari jam absen sebelum cutoff. "
                  "Satu orang bisa menang di beberapa hari.</i>")
     return "\n".join(baris)
+
+
+def _teks_rank_akumulasi(s: dict) -> str:
+    mulai, selesai = _rentang_rank(s["periode"])
+    label_periode = dict((k, lbl) for k, lbl, _ in PERIODE_RANK).get(s["periode"], "1 Minggu")
+    return _teks_rank_akumulasi_rentang(mulai, selesai, label_periode)
+
+
+def _teks_rank_bulan(bulan: str) -> str:
+    """Akumulasi GerCep satu bulan kalender ('YYYY-MM')."""
+    mulai, selesai = _rentang_bulan(bulan)
+    return _teks_rank_akumulasi_rentang(mulai, selesai, _label_bulan_rank(bulan))
 
 
 def _kb_rank_akumulasi(s: dict) -> InlineKeyboardMarkup:
@@ -6156,6 +6170,140 @@ async def cb_rank_tanggal(cb: CallbackQuery) -> None:
     s = _sesi_rank(cb)
     s["tanggal"] = nilai
     await _render(cb, _teks_rank_tanggal(nilai), _kb_rank_tanggal(nilai))
+
+
+def _kb_rank_bulan(bulan: str) -> InlineKeyboardMarkup:
+    """Navigasi bulan akumulasi GerCep; panah kanan terkunci di bulan berjalan."""
+    kini = db.now_wib().strftime("%Y-%m")
+    kiri = _geser_bulan_rank(bulan, -1)
+    kanan = _geser_bulan_rank(bulan, +1)
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="◀", callback_data=f"rank:bl:{kiri}"),
+            InlineKeyboardButton(text=_label_bulan_rank(bulan),
+                                 callback_data="rank:bl:noop"),
+            InlineKeyboardButton(text="▶" if bulan != kini else "🔒",
+                                 callback_data=(f"rank:bl:{kanan}" if bulan != kini
+                                                else "rank:bl:noop")),
+        ],
+        [InlineKeyboardButton(text="📅 Per Tanggal", callback_data="rank:earliest")],
+        [InlineKeyboardButton(text="⬅️ Peringkat", callback_data="admin:ranking")],
+    ])
+
+
+def _kb_rank_rentang() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔄 Ubah Rentang", callback_data="rank:rg")],
+        [InlineKeyboardButton(text="📅 Per Tanggal", callback_data="rank:earliest")],
+        [InlineKeyboardButton(text="⬅️ Peringkat", callback_data="admin:ranking")],
+    ])
+
+
+def _teks_minta_rank_mulai() -> str:
+    return (
+        f"<b>📊 Rentang GerCep</b>\n"
+        f"{GARIS}\n"
+        "Ketik <b>tanggal mulai</b> dengan format <b>8 digit</b>\n"
+        "<code>ttblththth</code> — tgl(2) bulan(2) tahun(4)\n"
+        "Contoh 1 Oktober 2026: <code>01102026</code>"
+    )
+
+
+def _teks_minta_rank_selesai(mulai: str) -> str:
+    return (
+        f"Mulai: <code>{_label_tgl(mulai)}</code>\n"
+        "Sekarang ketik <b>tanggal akhir</b> (8 digit):\n"
+        "<code>ttblththth</code> — contoh <code>10102026</code>"
+    )
+
+
+@router.callback_query(F.data == "rank:rg")
+async def cb_rank_rentang(cb: CallbackQuery, state: FSMContext) -> None:
+    emp = await _get_emp_or_notify(cb)
+    if not emp:
+        return
+    await state.clear()
+    await state.set_state(AdminStates.rank_rentang_mulai)
+    await _render(cb, _teks_minta_rank_mulai(), kb_input("admin:ranking"))
+
+
+@router.message(AdminStates.rank_rentang_mulai)
+async def st_rank_rentang_mulai(msg: Message, state: FSMContext) -> None:
+    emp = await _get_emp_or_notify(msg)
+    if not emp:
+        return
+    tgl = _parse_tgl_ketik(msg.text or "")
+    if not tgl:
+        await msg.answer(
+            "Format tanggal salah. Ketik 8 digit, contoh "
+            "<code>01102026</code> (1 Oktober 2026).",
+            parse_mode="HTML", reply_markup=kb_input("admin:ranking"))
+        return
+    await state.update_data(rank_mulai=tgl)
+    await state.set_state(AdminStates.rank_rentang_selesai)
+    await msg.answer(_teks_minta_rank_selesai(tgl), parse_mode="HTML",
+                     reply_markup=kb_input("admin:ranking"))
+
+
+@router.message(AdminStates.rank_rentang_selesai)
+async def st_rank_rentang_selesai(msg: Message, state: FSMContext) -> None:
+    emp = await _get_emp_or_notify(msg)
+    if not emp:
+        return
+    tgl = _parse_tgl_ketik(msg.text or "")
+    if not tgl:
+        await msg.answer(
+            "Format tanggal salah. Ketik 8 digit, contoh "
+            "<code>10102026</code> (10 Oktober 2026).",
+            parse_mode="HTML", reply_markup=kb_input("admin:ranking"))
+        return
+    data = await state.get_data()
+    mulai = data.get("rank_mulai")
+    if not mulai:
+        await state.set_state(AdminStates.rank_rentang_mulai)
+        await msg.answer(_teks_minta_rank_mulai(), parse_mode="HTML",
+                         reply_markup=kb_input("admin:ranking"))
+        return
+    if mulai > tgl:
+        await msg.answer(
+            f"Tanggal akhir tidak boleh sebelum tanggal mulai "
+            f"(<code>{_label_tgl(mulai)}</code>). Ketik ulang tanggal akhir:",
+            parse_mode="HTML", reply_markup=kb_input("admin:ranking"))
+        return
+    hari_ini = db.now_wib().strftime("%Y-%m-%d")
+    if tgl > hari_ini:
+        await msg.answer(
+            f"Tanggal akhir tidak boleh melewati hari ini "
+            f"(<code>{_label_tgl(hari_ini)}</code>). Ketik ulang tanggal akhir:",
+            parse_mode="HTML", reply_markup=kb_input("admin:ranking"))
+        return
+    a = datetime.strptime(mulai, "%Y-%m-%d").date()
+    b = datetime.strptime(tgl, "%Y-%m-%d").date()
+    if (b - a).days + 1 > 366:
+        await msg.answer(
+            "Rentang terlalu panjang (maksimal 366 hari). "
+            "Ketik ulang tanggal akhir:",
+            reply_markup=kb_input("admin:ranking"))
+        return
+    await state.clear()
+    await msg.answer(
+        _teks_rank_akumulasi_rentang(mulai, tgl, "Rentang Custom"),
+        parse_mode="HTML", reply_markup=_kb_rank_rentang())
+
+
+@router.callback_query(F.data.startswith("rank:bl:"))
+async def cb_rank_bulan(cb: CallbackQuery) -> None:
+    emp = await _get_emp_or_notify(cb)
+    if not emp:
+        return
+    bagian = cb.data.split(":")
+    nilai = bagian[2] if len(bagian) > 2 else "noop"
+    if nilai == "noop":
+        await cb.answer()
+        return
+    s = _sesi_rank(cb)
+    s["bulan_rank"] = nilai
+    await _render(cb, _teks_rank_bulan(nilai), _kb_rank_bulan(nilai))
 
 
 @router.callback_query(F.data.startswith("rank:"))
