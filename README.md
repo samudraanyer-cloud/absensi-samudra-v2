@@ -30,13 +30,13 @@ sudo bash install.sh
 Ganti `NAMA-AKUN` dengan alamat repo privat Anda. Setelah installer selesai,
 buka `http://IP-BOX:8000/setup` dari HP yang
 terhubung WiFi toko, masukkan kode pemasangan, lalu ikuti wizard. Panduan
-lengkap: [`PANDUAN-INSTALASI.md`](PANDUAN-INSTALASI.md).
+lengkap: [`PANDUAN-INSTALASI.txt`](PANDUAN-INSTALASI.txt).
 
 ## Dokumentasi
-- [`PANDUAN-INSTALASI.md`](PANDUAN-INSTALASI.md) — dari nol sampai siap pakai:
+- [`PANDUAN-INSTALASI.txt`](PANDUAN-INSTALASI.txt) — dari nol sampai siap pakai:
   flashing box, installer, wizard, karyawan, box cabang, troubleshooting,
   perawatan, dan keamanan.
-- [`PANDUAN-PENGGUNAAN.md`](PANDUAN-PENGGUNAAN.md) — operasional harian:
+- [`PANDUAN-PENGGUNAAN.txt`](PANDUAN-PENGGUNAAN.txt) — operasional harian:
   peran karyawan/admin, menu bot, dashboard, aturan bonus & gaji, rutinitas,
   dan tanya-jawab karyawan.
 - [`PRESENTASI-ABSENSI-V2.md`](PRESENTASI-ABSENSI-V2.md) — penjelasan lengkap:
