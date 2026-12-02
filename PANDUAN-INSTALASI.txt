@@ -82,13 +82,15 @@ Langkah 2 - Ambil aplikasi dan jalankan installer
 
 2.1 Ambil kode aplikasi
 
-Cara A - repo privat (disarankan):
+Cara A - langsung dari repo resmi (paling mudah, repo publik):
 
-    git clone https://github.com/NAMA-AKUN/absensi-samudra-v2.git
+    apt install -y git
+    git clone https://github.com/samudraanyer-cloud/absensi-samudra-v2.git
     cd absensi-samudra-v2
 
-Ganti NAMA-AKUN dengan alamat repo Anda. Jika diminta sandi, pakai personal
-access token GitHub, bukan sandi akun.
+Repo publik, jadi tidak perlu login GitHub. Kalau ingin memakai salinan Anda
+sendiri, ganti alamat di atas dengan alamat repo itu (bila privat, login pakai
+personal access token GitHub, bukan sandi akun).
 
 Cara B - unggah ZIP. Dari laptop:
 
@@ -396,11 +398,15 @@ Untuk harian otomatis, isi jam 23:30 lalu tekan ⏰ Pasang jadwal harian. Arsip
 tersimpan di /root/backup-absensi (bawaan), 30 arsip terakhir. Backup berisi
 database, kode, dan .env, jadi simpan di tempat aman.
 
-Update kode.
+Update kode. Jalankan di folder hasil clone (kalau sudah dihapus, clone ulang
+dulu seperti Langkah 2.1):
 
     cd absensi-samudra-v2
     git pull
     bash install.sh
+
+Perintah di atas memperbarui /opt/absensi-v2 dari repo resmi
+https://github.com/samudraanyer-cloud/absensi-samudra-v2
 
 Installer memperbarui program tanpa menimpa .env, database, atau kode
 pemasangan. Tetap buat backup sebelum update.

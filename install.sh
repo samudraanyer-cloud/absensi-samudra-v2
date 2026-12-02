@@ -237,11 +237,15 @@ TS_IP="$(tailscale ip -4 2>/dev/null | head -1 || true)"
 [ -z "$LAN_IP" ] && LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 [ -z "$LAN_IP" ] && LAN_IP="127.0.0.1"
 
+# Port yang benar-benar dipakai .env (bisa diubah pengguna, bukan selalu 8000).
+PORT_APP="$(sed -n 's/^PORT=//p' "$TARGET_DIR/.env" 2>/dev/null | head -1 | tr -d '"'\''[:space:]')"
+[ -z "$PORT_APP" ] && PORT_APP=8000
+
 echo
 echo "  ${TEBAL}IP LAN        :${NOL} $LAN_IP"
 [ -n "$TS_IP" ] && echo "  ${TEBAL}IP Tailscale  :${NOL} $TS_IP"
-echo "  ${TEBAL}Buka wizard   :${NOL} http://$LAN_IP:8000/setup"
-[ -n "$TS_IP" ] && echo "                   http://$TS_IP:8000/setup"
+echo "  ${TEBAL}Buka wizard   :${NOL} http://$LAN_IP:$PORT_APP/setup"
+[ -n "$TS_IP" ] && echo "                   http://$TS_IP:$PORT_APP/setup"
 echo "  ${TEBAL}Kode pemasangan:${NOL} ${KODE_PASANG:-'(lihat .setup-kode)'}"
 echo "  ${TEBAL}Sandi dashboard:${NOL} lihat ADMIN_TOKEN di $TARGET_DIR/.env"
 echo "  ${TEBAL}Log layanan    :${NOL} $LOG_FILE"
@@ -252,9 +256,9 @@ if [ "$SUDAH_TERPASANG" -eq 1 ]; then
   echo "database dan .env lama tidak diubah."
 else
   echo "${TEBAL}Langkah berikutnya:${NOL}"
-  echo "  1. Buka http://$LAN_IP:8000/setup dari HP/komputer yang satu jaringan."
+  echo "  1. Buka http://$LAN_IP:$PORT_APP/setup dari HP/komputer yang satu jaringan."
   echo "  2. Masukkan kode pemasangan di atas."
   echo "  3. Isi 5 langkah wizard, lalu tekan Simpan & Jalankan."
-  echo "  4. Login dashboard di http://$LAN_IP:8000/dashboard."
+  echo "  4. Login dashboard di http://$LAN_IP:$PORT_APP/dashboard."
 fi
 echo
