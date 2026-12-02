@@ -403,6 +403,18 @@ except Exception as _exc_panel:  # noqa: BLE001 - panel tidak boleh menggagalkan
     PANEL_ADA = False
     print(f"[panel] gagal dipasang: {_exc_panel}", flush=True)
 
+# =====================================================================
+# SETUP WIZARD (pemasangan awal + panel konfigurasi .env)
+# =====================================================================
+try:
+    import setup_wizard as wizard
+    app.include_router(wizard.router)
+    SETUP_ADA = True
+except Exception as _exc_setup:  # noqa: BLE001 - wizard tidak boleh menggagalkan API
+    wizard = None
+    SETUP_ADA = False
+    print(f"[setup] gagal dipasang: {_exc_setup}", flush=True)
+
 
 # =====================================================================
 # DASHBOARD WEB (pantau + edit, login token admin)

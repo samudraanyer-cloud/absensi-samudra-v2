@@ -15,10 +15,23 @@ ADMIN_TG_ID = int(os.getenv("ADMIN_TG_ID") or "0")
 HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT") or "8000")
 CHANNEL_ID = int(os.getenv("CHANNEL_ID") or "0")
+TOKEN_VALID = (bool(BOT_TOKEN) and BOT_TOKEN != "ISI_BOT_TOKEN_ANDA"
+               and ":" in BOT_TOKEN)
 
 
 async def main() -> None:
     db.init_db(admin_telegram_id=ADMIN_TG_ID)
+
+    config = uvicorn.Config(fastapi_app, host=HOST, port=PORT, log_level="info")
+    server = uvicorn.Server(config)
+
+    # Pemasangan awal: token belum ada/placeholder. Jalankan API saja supaya
+    # wizard /setup bisa dibuka; bot & loop latar mulai setelah token valid.
+    if not TOKEN_VALID:
+        print("[setup] BOT_TOKEN belum valid — API berjalan tanpa bot. "
+              f"Buka http://{HOST}:{PORT}/setup", flush=True)
+        await server.serve()
+        return
 
     # Admin channel Telegram otomatis jadi admin di sistem (idempoten, tiap start).
     if CHANNEL_ID:
@@ -46,9 +59,6 @@ async def main() -> None:
 
     dp = Dispatcher()
     dp.include_router(router)
-
-    config = uvicorn.Config(fastapi_app, host=HOST, port=PORT, log_level="info")
-    server = uvicorn.Server(config)
 
     await asyncio.gather(
         server.serve(),
