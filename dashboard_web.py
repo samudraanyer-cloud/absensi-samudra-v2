@@ -100,6 +100,9 @@ nav a.on{background:linear-gradient(135deg,rgba(45,212,191,.20),rgba(56,189,248,
 nav a.nav-exit{margin-left:6px;color:#fecdd3;border-color:rgba(251,113,133,.25);
   background:rgba(251,113,133,.07)}
 nav a.nav-exit:hover{background:rgba(251,113,133,.15);border-color:rgba(251,113,133,.45);color:#fff}
+nav a.nav-back{display:none;color:#5eead4;border-color:rgba(45,212,191,.35);
+  background:rgba(45,212,191,.09);font-weight:700}
+nav a.nav-back:hover{background:rgba(45,212,191,.18);color:#99f6e4}
 
 /* ---------- Kerangka halaman ---------- */
 main{width:100%;max-width:1240px;margin:0 auto;padding:clamp(18px,3.5vw,34px)}
@@ -155,15 +158,27 @@ h2::before{content:"";width:4px;height:16px;border-radius:2px;flex:0 0 auto;
 .table-wrap{width:100%;overflow-x:auto;margin-bottom:10px;border:1px solid var(--line-soft);
   border-radius:var(--r);background:var(--surface);box-shadow:var(--shadow);
   scrollbar-width:thin;scrollbar-color:var(--line) transparent}
-table{width:100%;min-width:520px;border-collapse:collapse;font-size:13.5px}
+table{width:100%;min-width:0;border-collapse:collapse;font-size:13.5px}
 thead th{position:sticky;top:0;padding:12px 14px;background:var(--surface-3);
   border-bottom:1px solid var(--line);color:var(--dim);font-size:11px;line-height:1.3;
   letter-spacing:.06em;text-transform:uppercase;font-weight:700;text-align:left;white-space:nowrap}
-tbody td{padding:11px 14px;border-bottom:1px solid var(--line-soft);vertical-align:middle}
+tbody td{padding:11px 14px;border-bottom:1px solid var(--line-soft);vertical-align:middle;word-break:break-word}
 tbody tr:nth-child(even){background:rgba(255,255,255,.015)}
 tbody tr:hover{background:var(--surface-2)}
 tbody tr:last-child td{border-bottom:0}
 td.empty{ padding:24px 16px;color:var(--mute);text-align:center;font-style:italic}
+
+.table-wrap{position:relative}
+.geser-petunjuk{display:none}
+@media(max-width:560px){
+  table{min-width:0;font-size:12.5px}
+  thead th{padding:9px 8px;font-size:10px}
+  tbody td{padding:9px 8px}
+  .table-wrap{border-radius:12px;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .table-wrap::after{content:"";display:block}
+  .geser-petunjuk{display:block;font-size:11.5px;color:var(--mute);
+    padding:6px 2px 0;letter-spacing:.02em}
+}
 .cell-name{font-weight:700;color:var(--text)}
 .cell-sub{margin-top:1px;font-size:11.5px;color:var(--mute)}
 .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -291,6 +306,52 @@ button.danger:hover{background:rgba(251,113,133,.22);color:#fff}
 .note-grid b{display:block;margin-top:4px;font-size:15px;color:var(--text);
   font-variant-numeric:tabular-nums}
 
+/* ---------- Status chip & kartu ramah awam ---------- */
+.chip{display:inline-flex;align-items:center;gap:9px;padding:9px 13px;border-radius:12px;
+  border:1px solid var(--line);background:var(--surface-2);color:var(--dim);
+  font-size:12.5px;line-height:1.4;font-weight:700}
+.chip .chip-ikon{font-size:16px;line-height:1}
+.chip.ok{border-color:rgba(52,211,153,.35);background:rgba(52,211,153,.10);color:#bbf7d0}
+.chip.warn{border-color:rgba(251,191,36,.35);background:rgba(251,191,36,.10);color:#fde68a}
+.chip.bad{border-color:rgba(251,113,133,.35);background:rgba(251,113,133,.10);color:#fecdd3}
+.bantu{display:block;font-size:11.5px;line-height:1.5;color:var(--mute);font-weight:400;margin-top:2px}
+.tombol-utama{display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  padding:11px 17px;border:0;border-radius:10px;background:linear-gradient(135deg,var(--teal),var(--sky));
+  color:#04222b;font-size:13.5px;line-height:1.2;font-weight:700;text-decoration:none;
+  box-shadow:0 10px 24px -14px rgba(45,212,191,.9)}
+.tombol-utama:hover{filter:brightness(1.08);text-decoration:none}
+.baris-chip{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0 0}
+.baris-chip .chip{flex:1 1 170px}
+.hari-ini{position:relative;overflow:hidden;padding:clamp(18px,3vw,26px)}
+.hari-ini::before{content:"";position:absolute;inset:0 0 auto;height:4px;
+  background:linear-gradient(90deg,var(--teal),var(--sky))}
+.hari-ini.warn::before{background:linear-gradient(90deg,var(--warn),#fb923c)}
+.hari-ini.bad::before{background:linear-gradient(90deg,var(--bad),#f472b6)}
+.hari-ini h2{display:block;margin:0;font-size:clamp(18px,2.4vw,23px);letter-spacing:-.01em;
+  text-transform:none;color:#f2f8ff}
+.hari-ini h2::before{display:none}
+.hari-sub{margin:7px 0 0;color:var(--dim);font-size:14px;line-height:1.6}
+.hari-sub b{color:#fff}
+.tindakan{display:grid;gap:10px;margin-bottom:4px}
+.tindakan-baris{display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  padding:12px 14px;border:1px solid var(--line-soft);border-radius:12px;
+  background:rgba(255,255,255,.02)}
+.tindakan-baris .ikon{font-size:20px;line-height:1;flex:0 0 auto}
+.tindakan-teks{flex:1 1 220px;min-width:0;font-size:13.5px;color:var(--text)}
+.tindakan-teks b{display:block;font-weight:700}
+.tindakan-baris .tombol-utama{padding:8px 12px;font-size:12.5px}
+@media(max-width:560px){
+  .tindakan-baris .tombol-utama{width:100%}
+}
+details>summary{cursor:pointer;font-weight:700;padding:10px 0}
+.detail-teknis{border:1px solid var(--line-soft);border-radius:14px;background:var(--surface);
+  padding:4px 16px 8px;margin-top:22px}
+.detail-teknis>summary{font-size:13px;color:var(--dim);list-style:none}
+.detail-teknis>summary::-webkit-details-marker{display:none}
+.detail-teknis[open]>summary{color:var(--text);border-bottom:1px solid var(--line-soft);
+  margin-bottom:10px}
+.detail-teknis h2{margin-top:18px}
+
 /* ---------- Login ---------- */
 .login-wrap{min-height:calc(100vh - 210px);display:grid;place-items:center;padding:28px 0}
 .login-card{position:relative;width:100%;max-width:440px;overflow:hidden;padding:clamp(22px,4vw,36px);
@@ -321,10 +382,9 @@ button.danger:hover{background:rgba(251,113,133,.22);color:#fff}
 /* ---------- Responsif ---------- */
 @media(max-width:900px){
   header{gap:12px}
-  nav{width:100%;margin-left:0;flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;
-    scrollbar-width:none}
-  nav::-webkit-scrollbar{display:none}
+  nav{width:100%;margin-left:0;flex-wrap:wrap;gap:6px;overflow:visible;padding-bottom:2px}
   nav a{flex:0 0 auto}
+  nav a.nav-back{display:inline-flex;margin-left:0}
   .page-head{align-items:flex-start}
 }
 @media(max-width:640px){
@@ -336,7 +396,8 @@ button.danger:hover{background:rgba(251,113,133,.22);color:#fff}
   .kpi{padding:14px}
   .kpi b,.kpi-value{font-size:21px}
   .card,.emp{padding:15px;border-radius:14px}
-  table{min-width:480px}
+  /* tabel TIDAK dipaksa lebar: biar muat di layar HP, tidak terlihat terpotong */
+  table{min-width:0}
   .clamp{max-width:170px}
   .form-grid,.form-grid-3,.emp-form,.shop-form{grid-template-columns:1fr}
   .form-action button{width:100%}
@@ -347,37 +408,80 @@ button.danger:hover{background:rgba(251,113,133,.22);color:#fff}
 @media(prefers-reduced-motion:reduce){
   *{transition:none!important;animation:none!important;scroll-behavior:auto!important}
 }
+.nav-toggle{display:none;align-items:center;gap:6px;background:var(--surface-2);color:var(--text);
+  border:1px solid var(--line);border-radius:999px;padding:8px 13px;font-size:13px;font-weight:700;
+  cursor:pointer;font-family:inherit}
+.nav-toggle::after{content:"☰"}
+@media(max-width:760px){
+  /* backdrop-filter membuat header jadi acuan posisi untuk elemen fixed,
+     akibatnya drawer menu terkurung di dalam header. Matikan di HP. */
+  header{flex-wrap:nowrap;gap:8px;backdrop-filter:none;-webkit-backdrop-filter:none}
+  .brand-text p{display:none}
+  .brand{flex:1 1 auto}
+  .nav-toggle{margin-left:auto;display:inline-flex}
+  header[data-buka="0"] > nav{display:none}
+  header[data-buka="1"] > nav{display:flex}
+  header > nav{position:fixed;top:56px;left:0;right:0;bottom:0;z-index:30;margin:0;
+    width:100%;flex-direction:column;flex-wrap:nowrap;justify-content:flex-start;
+    align-items:stretch;gap:8px;padding:14px 16px 30px;
+    overflow:auto;background:#0e1a2c;border-top:1px solid var(--line)}
+  header > nav a{flex:0 0 auto;width:100%;box-sizing:border-box;padding:11px 12px;font-size:14px}
+  header > nav a.nav-exit{width:100%;box-sizing:border-box;justify-content:center;
+    border-top:1px solid var(--line);padding-top:12px;margin-top:8px}
+}
 """
 
 
 _AKTIF = ""
 
 
-def _layout(judul: str, isi: str) -> str:
+def _layout(judul: str, isi: str, request: Optional[Request] = None) -> str:
     """Kerangka halaman: header + sub-menu dashboard (rapi di HP)."""
     def tautan(jalur: str, teks: str, kunci: str, aktif: str) -> str:
+        cur = ' aria-current="page"' if kunci == aktif else ""
         kelas = ' class="on"' if kunci == aktif else ""
-        return f'<a{kelas} href="{_U(jalur)}">{teks}</a>'
+        return f'<a{kelas} href="{_U(jalur)}"{cur}>{teks}</a>'
 
-    aktif = _AKTIF.split(" ")[0].lower()
+    # Kunci aktif dihitung dari URL (request.url.path); fallback _AKTIF.
+    jalur = (request.url.path if request is not None else "") or _AKTIF
+    bagian = [b for b in jalur.split(" ")[0].lower().strip("/").split("/") if b]
+    if not bagian:
+        aktif = "dashboard"
+    elif bagian[0] == "dashboard":
+        aktif = "dashboard" if len(bagian) == 1 else bagian[1]
+    else:
+        aktif = bagian[0]
+    if aktif in ("dashboard", "") and _AKTIF.split(" ")[0].lower() in ("aturan", "slip"):
+        aktif = _AKTIF.split(" ")[0].lower()
     # Data karyawan/kasbon/lembur/toko dikelola lewat bot Telegram; web hanya
     # ringkasan, aturan bonus, slip gaji, pengaturan server, dan setting aplikasi.
     navigasi = "".join([
-        tautan("/dashboard", "🏠 Ringkasan", "dashboard", aktif),
-        tautan("/dashboard/aturan", "⚙️ Aturan Bonus", "aturan", aktif),
-        tautan("/dashboard/slip", "🧾 Slip Gaji", "slip", aktif),
+        tautan("/dashboard", "🏠 Home", "dashboard", aktif),
+        tautan("/setup/pengaturan", "⚙️ Setting", "setup", aktif),
         tautan("/sistem", "🖥️ Sistem", "sistem", aktif),
-        tautan("/setup", "🧭 Setting", "setup", aktif),
     ])
+    kembali = ("" if aktif in ("masuk", "dashboard") else
+               f'<a class="nav-back" href="{_U("/dashboard")}" aria-label="Kembali ke Home">'
+               f'&lsaquo; Kembali</a>')
     menu = "" if aktif == "masuk" else (
-        f'<nav aria-label="Navigasi utama">{navigasi}'
+        f'<button type="button" class="nav-toggle" aria-label="Buka menu" '
+        f'aria-expanded="false"><span>Menu</span></button>'
+        f'<nav aria-label="Navigasi utama">{kembali}{navigasi}'
         f'<a class="nav-exit" href="{_U("/dashboard/keluar")}">🚪 Keluar</a></nav>'
+        f'<script>var h=document.currentScript.closest("header");'
+        f'var b=h.querySelector(".nav-toggle");h.setAttribute("data-buka","0");'
+        f'b.onclick=function(){{var o=h.getAttribute("data-buka")==="1";'
+        f'h.setAttribute("data-buka",o?"0":"1");b.setAttribute("aria-expanded",o?"false":"true")}};'
+        f'h.querySelector("nav").addEventListener("click",function(e){{'
+        f'if(e.target.closest("a")){{h.setAttribute("data-buka","0");'
+        f'b.setAttribute("aria-expanded","false")}}}})</script>'
     )
+    buka = "" if aktif == "masuk" else ' data-buka="0"'
     return f"""<!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0b1424">
 <title>{html.escape(judul)} - Absensi</title><style>{CSS}</style></head><body>
-<header><div class="brand"><span class="brand-mark">🗂️</span>
+<header{buka}><div class="brand"><span class="brand-mark">🗂️</span>
 <div class="brand-text"><h1>Absensi Samudra</h1><p>Panel operasional</p></div></div>
 {menu}</header>
 <main>{isi}</main>
@@ -507,85 +611,171 @@ def dashboard_ringkasan(request: Request) -> HTMLResponse:
         for r in draf) \
         or "<tr><td colspan='5' class='empty'>tidak ada</td></tr>"
 
+    # --- Ringkasan untuk orang awam: status hari ini & yang perlu dilakukan ---
+    try:
+        aturan = db.get_bonus_rules() or {}
+    except Exception:  # noqa: BLE001
+        aturan = {}
+    sekarang = db.now_wib()
+    cutoff = (aturan.get("cutoff_sun") if sekarang.weekday() == 6
+              else aturan.get("cutoff_wd")) or aturan.get("cutoff_time") or ""
+    lewat_cutoff = False
+    try:
+        cutoff_jam = datetime.strptime(str(cutoff)[:5], "%H:%M").time()
+        lewat_cutoff = sekarang.time() >= cutoff_jam
+    except (TypeError, ValueError):
+        pass
+    hadir_hari = sum(1 for e in daftar_emp if e["full_name"] in hadir_map)
+    belum_hari = max(0, len(daftar_emp) - hadir_hari - len(libur_rows))
+    if belum_hari == 0:
+        kelas_hari = "ok"
+        chip_hari = "✅ Aman — semua sudah absen atau tercatat libur"
+        teks_hari = "Semua karyawan sudah masuk atau tercatat libur."
+    elif lewat_cutoff:
+        kelas_hari = "warn"
+        chip_hari = "⚠️ Perlu dicek — masih ada yang belum absen"
+        teks_hari = "Jam absen sudah lewat, tetapi ada yang belum masuk."
+    else:
+        kelas_hari = ""
+        chip_hari = "ℹ️ Menunggu jam absen — belum semua masuk"
+        teks_hari = "Masih menunggu karyawan masuk sebelum jam batas."
+    gaji_due = []
+    try:
+        for emp in db.list_employees():
+            per = db.periode_serah_awal(emp)
+            sisa = int(per.get("hari_lebih_awal") or 0)
+            if 0 <= sisa <= 5:
+                gaji_due.append((emp.get("full_name") or emp.get("emp_id") or "-", sisa))
+    except Exception:  # noqa: BLE001
+        gaji_due = []
+    tindakan = []
+    if n_draft:
+        tindakan.append(("🧾", f"{n_draft} slip draf belum diserahkan",
+                         "Slip sudah dibuat tetapi belum diberikan ke karyawan.",
+                         "Lihat slip", "/dashboard/slip"))
+    if n_pending:
+        tindakan.append(("⏳", f"{n_pending} slip menunggu konfirmasi karyawan",
+                         "Karyawan belum menekan tombol terima di Telegram.",
+                         "Lihat slip", "/dashboard/slip"))
+    if gaji_due:
+        nama_due = ", ".join(html.escape(n) for n, _s in gaji_due[:3])
+        sisa_nama = "" if len(gaji_due) <= 3 else f" +{len(gaji_due) - 3} lagi"
+        tindakan.append(("📅",
+                         f"Gaji jatuh tempo ≤ 5 hari: {nama_due}{sisa_nama}",
+                         "Segera siapkan dan serahkan slip gaji.",
+                         "Buka slip", "/dashboard/slip"))
+    tindakan_html = ""
+    if tindakan:
+        baris_tindakan = "".join(
+            f'<div class="tindakan-baris"><span class="ikon">{ikon}</span>'
+            f'<div class="tindakan-teks"><b>{teks}</b>'
+            f'<span class="bantu">{ket}</span></div>'
+            f'<a class="tombol-utama" href="{_U(jalur)}">{label}</a></div>'
+            for ikon, teks, ket, label, jalur in tindakan)
+        tindakan_html = f'<h2>Perlu tindakan</h2><div class="tindakan">{baris_tindakan}</div>'
+
     isi = f"""
     <div class="page-head">
       <div>
-        <p class="eyebrow">Operasional</p>
-        <h2 class="page-title">Ringkasan</h2>
-        <p class="page-sub">Pantau kehadiran, bonus, dan kasbon dalam satu layar.</p>
+        <p class="eyebrow">Hari ini</p>
+        <h2 class="page-title">Home</h2>
+        <p class="page-sub">Ringkasan kehadiran dan hal yang perlu dilakukan hari ini.</p>
       </div>
       <div class="page-meta">📅 {hari}</div>
     </div>
-    <div class="grid">
-      <div class="kpi">
-        <div class="kpi-top"><span class="kpi-icon">✅</span>
-        <span class="kpi-label">Hadir hari ini</span></div>
-        <b class="kpi-value">{hadir}/{karyawan}</b>
-        <span class="kpi-note">dari {karyawan} karyawan aktif</span>
+    <section class="card hari-ini {kelas_hari}">
+      <p class="eyebrow">Selamat datang 👋</p>
+      <h2>Hari ini: {hadir_hari} hadir · {belum_hari} belum absen · {len(libur_rows)} libur</h2>
+      <p class="hari-sub">{teks_hari}</p>
+      <div class="baris-chip">
+        <span class="chip {kelas_hari}"><span class="chip-ikon">📋</span>
+          <span>{chip_hari}</span></span>
+        <span class="chip ok"><span class="chip-ikon">✅</span>
+          <span>{hadir_hari} sudah absen<span class="bantu">dari {karyawan} karyawan aktif</span></span></span>
+        <span class="chip"><span class="chip-ikon">🌴</span>
+          <span>{len(libur_rows)} libur<span class="bantu">tercatat libur hari ini</span></span></span>
       </div>
-      <div class="kpi violet">
-        <div class="kpi-top"><span class="kpi-icon">🌴</span>
-        <span class="kpi-label">Libur hari ini</span></div>
-        <b class="kpi-value">{len(libur_rows)}</b>
-        <span class="kpi-note">karyawan tercatat libur</span>
-      </div>
-      <div class="kpi sky">
-        <div class="kpi-top"><span class="kpi-icon">💰</span>
-        <span class="kpi-label">Total saldo bonus</span></div>
-        <b class="kpi-value">{_rp(bonus)}</b>
-        <span class="kpi-note">akumulasi saldo bonus</span>
-      </div>
-      <div class="kpi amber">
-        <div class="kpi-top"><span class="kpi-icon">🧾</span>
-        <span class="kpi-label">Slip belum selesai</span></div>
-        <b class="kpi-value">{n_pending + n_draft}</b>
-        <span class="kpi-note">{n_pending} menunggu diterima · {n_draft} draf</span>
-      </div>
-      <div class="kpi rose">
-        <div class="kpi-top"><span class="kpi-icon">💸</span>
-        <span class="kpi-label">Kasbon aktif</span></div>
-        <b class="kpi-value">{_rp(kas['aktif_total'])}</b>
-        <span class="kpi-note">total pinjaman berjalan</span>
-      </div>
-    </div>
-    <h2>Status karyawan hari ini</h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th>Nama</th><th>Masuk</th><th>Status</th></tr></thead>
-      <tbody>{''.join(baris_status) or "<tr><td colspan='3' class='empty'>Tidak ada karyawan aktif</td></tr>"}</tbody>
-    </table></div>
+    </section>
+    {tindakan_html}
     <h2>Pintu cepat</h2>
     <div class="pintu">
       <a href="{_U('/dashboard/slip')}"><span class="pintu-icon">🧾</span>
         <span class="pintu-body"><strong>Slip Gaji</strong>
-        <small>Pilih karyawan &amp; periode, lalu unduh PDF untuk dicetak</small></span></a>
+        <small>Cetak dan serahkan slip gaji karyawan.</small></span></a>
       <a href="{_U('/setup')}"><span class="pintu-icon">🧭</span>
         <span class="pintu-body"><strong>Setting</strong>
-        <small>Identitas, Telegram, cabang, jam &amp; bonus</small></span></a>
+        <small>Ubah identitas toko, Telegram, cabang, dan jam kerja.</small></span></a>
       <a href="{_U('/dashboard/aturan')}"><span class="pintu-icon">⚙️</span>
         <span class="pintu-body"><strong>Aturan Bonus</strong>
-        <small>Cutoff, nominal, jendela waktu</small></span></a>
+        <small>Atur batas jam absen dan besaran bonus.</small></span></a>
     </div>
     <h2>Absensi hari ini</h2>
+    <p class="bantu" style="margin:-4px 0 10px">Siapa yang sudah masuk hari ini.</p>
     <div class="table-wrap"><table>
-      <thead><tr><th>Nama</th><th>Masuk</th><th>Verifikasi</th></tr></thead>
-      <tbody>{baris}</tbody>
+      <thead><tr><th>Nama</th><th>Masuk</th><th>Status</th></tr></thead>
+      <tbody>{''.join(baris_status) or "<tr><td colspan='3' class='empty'>Tidak ada karyawan aktif</td></tr>"}</tbody>
     </table></div>
-    <h2>Menunggu diterima karyawan
-      <span class="count-badge">{n_pending}</span></h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th>Nama</th><th>Bonus</th><th>Periode</th>
-        <th>Status</th><th>Sejak</th></tr></thead>
-      <tbody>{baris_tunggu}</tbody>
-    </table></div>
-    <h2>Slip draf (belum diserahkan)
-      <span class="count-badge">{n_draft}</span></h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th>Nama</th><th>Bonus</th><th>Periode</th>
-        <th>Status</th><th>Dibuat</th></tr></thead>
-      <tbody>{baris_draf}</tbody>
-    </table></div>
+    <span class="geser-petunjuk">↔️ Geser tabel untuk lihat kolom lain</span>
+    <details class="detail-teknis">
+      <summary>Lihat detail</summary>
+      <h2>Catatan absen lengkap</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Nama</th><th>Masuk</th><th>Verifikasi</th></tr></thead>
+        <tbody>{baris}</tbody>
+      </table></div>
+    <span class="geser-petunjuk">↔️ Geser tabel untuk lihat kolom lain</span>
+      <h2>Menunggu diterima karyawan
+        <span class="count-badge">{n_pending}</span></h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Nama</th><th>Bonus</th><th>Periode</th>
+          <th>Status</th><th>Sejak</th></tr></thead>
+        <tbody>{baris_tunggu}</tbody>
+      </table></div>
+    <span class="geser-petunjuk">↔️ Geser tabel untuk lihat kolom lain</span>
+      <h2>Slip draf (belum diserahkan)
+        <span class="count-badge">{n_draft}</span></h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Nama</th><th>Bonus</th><th>Periode</th>
+          <th>Status</th><th>Dibuat</th></tr></thead>
+        <tbody>{baris_draf}</tbody>
+      </table></div>
+    <span class="geser-petunjuk">↔️ Geser tabel untuk lihat kolom lain</span>
+      <h2>Ringkasan angka</h2>
+      <div class="grid">
+        <div class="kpi">
+          <div class="kpi-top"><span class="kpi-icon">✅</span>
+          <span class="kpi-label">Hadir hari ini</span></div>
+          <b class="kpi-value">{hadir}/{karyawan}</b>
+          <span class="kpi-note">dari {karyawan} karyawan aktif</span>
+        </div>
+        <div class="kpi violet">
+          <div class="kpi-top"><span class="kpi-icon">🌴</span>
+          <span class="kpi-label">Libur hari ini</span></div>
+          <b class="kpi-value">{len(libur_rows)}</b>
+          <span class="kpi-note">karyawan tercatat libur</span>
+        </div>
+        <div class="kpi sky">
+          <div class="kpi-top"><span class="kpi-icon">💰</span>
+          <span class="kpi-label">Total saldo bonus</span></div>
+          <b class="kpi-value">{_rp(bonus)}</b>
+          <span class="kpi-note">akumulasi saldo bonus</span>
+        </div>
+        <div class="kpi amber">
+          <div class="kpi-top"><span class="kpi-icon">🧾</span>
+          <span class="kpi-label">Slip belum selesai</span></div>
+          <b class="kpi-value">{n_pending + n_draft}</b>
+          <span class="kpi-note">{n_pending} menunggu diterima · {n_draft} draf</span>
+        </div>
+        <div class="kpi rose">
+          <div class="kpi-top"><span class="kpi-icon">💸</span>
+          <span class="kpi-label">Kasbon aktif</span></div>
+          <b class="kpi-value">{_rp(kas['aktif_total'])}</b>
+          <span class="kpi-note">total pinjaman berjalan</span>
+        </div>
+      </div>
+    </details>
     """
-    return HTMLResponse(_layout("Ringkasan", isi))
+    return HTMLResponse(_layout("Home", isi, request))
 
 
 def _flash(request: Request) -> str:
@@ -660,7 +850,7 @@ def dashboard_aturan(request: Request) -> HTMLResponse:
       </div>
     </div>
     """
-    return HTMLResponse(_layout("Aturan", isi))
+    return HTMLResponse(_layout("Aturan", isi, request))
 
 
 # =====================================================================
@@ -853,6 +1043,7 @@ def dashboard_slip(request: Request) -> HTMLResponse:
             <td class="num strong">{_rp(ang['bersih'])}</td></tr>
         </tbody>
       </table></div>
+    <span class="geser-petunjuk">↔️ Geser tabel untuk lihat kolom lain</span>
       <div class="hint">Angka mengikuti slip periode ini bila sudah dibuat; slip
         baru dihitung saat ini dengan urutan yang sama seperti perhitungan bot.
         Mencetak ulang tidak mengubah saldo, kasbon, atau status slip apa pun.</div>
@@ -907,7 +1098,7 @@ def dashboard_slip(request: Request) -> HTMLResponse:
     </div>
     {pratinjau}
     """
-    return HTMLResponse(_layout("Slip Gaji", isi))
+    return HTMLResponse(_layout("Slip Gaji", isi, request))
 
 
 def _buat_pdf_slip(emp: dict, ang: dict, periode: str, fmt: str,

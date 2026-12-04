@@ -34,7 +34,7 @@ echo "suhu=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null)"
 echo "ram=$(free -k 2>/dev/null | awk '/^Mem:/{print $2" "$3}')"
 echo "disk=$(df -k / 2>/dev/null | awk 'NR==2{print $2" "$4}')"
 echo "ip=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $2"="$4}' | paste -sd, -)"
-echo "layanan=$(systemctl is-active absensi-v2 2>/dev/null || systemctl is-active shop-agent 2>/dev/null)"
+L=""; for s in absensi-v2 shop-agent absensi; do if systemctl is-active --quiet "$s" 2>/dev/null; then L="$s"; break; fi; done; echo "layanan=${L:-tidak}"
 echo "waktu=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)"
 """.strip()
 
@@ -146,7 +146,10 @@ def baca(ip: str, port: int = 8000, timeout: int = 12,
                  if _angka(disk_total) else 0.0,
                  "total": disk_total, "bebas": disk_bebas},
         "ip": ip_baris,
-        "layanan_aktif": (v.get("layanan") or "") == "active",
+        "layanan_aktif": (v.get("layanan") or "").strip() not in
+                         ("", "tidak", "inactive", "failed", "unknown",
+                          "activating", "deactivating"),
+        "layanan_nama": (v.get("layanan") or "").strip(),
         "waktu": v.get("waktu") or "",
         "sumber": "ssh",
     }

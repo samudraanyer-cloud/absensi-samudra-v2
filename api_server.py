@@ -23,6 +23,29 @@ def set_bot_client(bot: Bot) -> None:
     bot_client = bot
 
 
+def _ip_agen(request: Request) -> str:
+    """IP asli box agen toko, BUKAN IP HP karyawan.
+
+    Uvicorn (proxy_headers default True) menimpa request.client dengan nilai
+    header X-Forwarded-For. Agen toko mengirim XFF berisi IP HP, sehingga
+    request.client.host menjadi IP HP -- itu yang membuat pemeriksaan
+    "agen tidak dikenal" gagal. Kalau ada header khusus agen, IP asli diambil
+    dari scope ASGI (server/client sebelum ditimpa) atau dari header
+    X-Shop-Agent-IP yang dikirim agen sendiri.
+    """
+    khusus = (request.headers.get("x-shop-agent-ip") or "").strip()
+    if khusus:
+        return khusus
+    # scope["client"] = pasangan (host, port) dari soket TCP.
+    klien = (request.scope or {}).get("client") or None
+    if klien:
+        try:
+            return str(klien[0])
+        except (IndexError, TypeError):
+            pass
+    return request.client.host if request.client else ""
+
+
 @app.get("/api/absen", response_class=HTMLResponse)
 async def endpoint_absen(request: Request, emp_id: str, toko: str | None = None):
     """Absen karyawan di toko: verifikasi LOKASI murni dari IP klien.
@@ -37,31 +60,31 @@ async def endpoint_absen(request: Request, emp_id: str, toko: str | None = None)
     pilihan = db.get_shop(toko) if toko else None
     if pilihan:
         if client_ip not in ("127.0.0.1", "::1") and not db.ip_di_lokasi(client_ip, pilihan):
-            return HTMLResponse(
-                content=("<h3>Absensi Ditolak</h3>"
-                         f"<p>IP Anda <code>{client_ip}</code> bukan jaringan "
-                         f"<b>{pilihan['shop_name']}</b>.</p>"
-                         "<p>Sambungkan HP ke <b>WiFi toko</b> lalu ulangi.</p>"),
-                status_code=403,
-            )
+            return _kartu(
+                "Absensi Ditolak",
+                f"<p>IP Anda <code>{client_ip}</code> bukan jaringan "
+                f"<b>{pilihan['shop_name']}</b>.</p>"
+                "<p>Sambungkan HP ke <b>WiFi toko</b> lalu ulangi.</p>",
+                403, "🔴")
         shop = pilihan
     else:
         shop = db.cari_toko_dari_ip(client_ip)
         if not shop:
-            return HTMLResponse(
-                content=("<h3>Absensi Ditolak — lokasi tidak dikenali</h3>"
-                         f"<p>IP Anda <code>{client_ip}</code> tidak terdeteksi di jaringan toko mana pun.</p>"
-                         "<p>Absen hanya sah bila HP terhubung ke <b>WiFi toko</b> (bukan data seluler).</p>"),
-                status_code=403,
-            )
+            return _kartu(
+                "Absensi Ditolak",
+                f"<p>IP Anda <code>{client_ip}</code> tidak terdeteksi di jaringan "
+                "toko mana pun.</p>"
+                "<p>Absen hanya sah bila HP terhubung ke <b>WiFi toko</b> "
+                "(bukan data seluler).</p>",
+                403, "🔴")
 
     catatan = f"ip {client_ip}" + (f", agen {agen}" if agen else "")
     ok, msg, detail = db.catat_absen_dari_lokasi_detail(emp_id, shop["shop_code"], catatan)
     if not ok or not detail:
-        return HTMLResponse(
-            content=f"<h3>Absensi Ditolak</h3><p>{msg}</p><p>Toko: <b>{shop['shop_name']}</b></p>",
-            status_code=400,
-        )
+        return _kartu(
+            "Absensi Ditolak",
+            f"<p>{msg}</p><p>Toko: <b>{shop['shop_name']}</b></p>",
+            400, "🔴")
 
     if bot_client and CHANNEL_ID and not TEST_MODE:
         try:
@@ -77,17 +100,15 @@ async def endpoint_absen(request: Request, emp_id: str, toko: str | None = None)
 
     bonus_text = (f"Bonus hari ini: <b>Rp {int(detail['bonus_awarded']):,}</b>".replace(",", ".")
                   if detail["bonus_awarded"] else "Bonus hari ini: <b>Rp 0</b>")
-    return HTMLResponse(
-        content=f"""
-        <h3>Absensi Berhasil</h3>
-        <p>Nama: <b>{detail['full_name']}</b> ({detail['emp_id']})</p>
-        <p>Jam Masuk: <b>{detail['check_in_time']} WIB</b> — {shop['shop_name']}</p>
-        <p>{bonus_text}</p>
-        <p><small>Terverifikasi dari IP {client_ip}</small></p>
-        <p>Silakan kembali ke Telegram.</p>
-        """,
-        status_code=200,
-    )
+    return _kartu(
+        "Absensi Berhasil",
+        f"<p class='nama'>{detail['full_name']}</p>"
+        f"<p>ID: <code>{detail['emp_id']}</code> · Toko: <b>{shop['shop_name']}</b></p>"
+        f"<p class='jam'>{detail['check_in_time']} WIB</p>"
+        f"<p>{bonus_text}</p>"
+        f"<p class='kecil'>Terverifikasi dari IP {client_ip}</p>"
+        "<p class='kecil'>Silakan kembali ke Telegram.</p>",
+        200, "✅")
 
 
 if __name__ == "__main__":
@@ -114,14 +135,22 @@ def _kartu(judul: str, isi: str, status_kode: int = 200, ikon: str = "✅") -> H
     return HTMLResponse(
         content=(
             "<!doctype html><html lang='id'><head><meta charset='utf-8'>"
-            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=2'>"
             "<title>Absensi</title><style>"
-            "body{font-family:system-ui,sans-serif;background:#f4f7fb;margin:0;padding:24px;color:#0f2033}"
-            ".k{max-width:430px;margin:8vh auto;background:#fff;border:1px solid #e2e8f0;"
-            "border-radius:14px;padding:24px;box-shadow:0 6px 20px #0f203314}"
-            "h3{margin:0 0 10px;font-size:19px}p{margin:8px 0;line-height:1.55;font-size:14.5px}"
-            ".kecil{color:#5b6b7c;font-size:12.5px}"
-            "code{background:#eef2f7;padding:1px 5px;border-radius:5px;font-size:13px}"
+            "body{font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;"
+            "background:#f4f7fb;margin:0;padding:20px;color:#0f2033;"
+            "-webkit-text-size-adjust:100%}"
+            ".k{max-width:460px;margin:6vh auto;background:#fff;border:1px solid #e2e8f0;"
+            "border-radius:18px;padding:26px 22px;box-shadow:0 8px 26px #0f20331a}"
+            "h3{margin:0 0 14px;font-size:23px;line-height:1.25;font-weight:800}"
+            "p{margin:10px 0;line-height:1.6;font-size:17px}"
+            ".nama{font-size:24px;font-weight:800;margin:2px 0 6px;color:#0f2033}"
+            ".jam{font-size:22px;font-weight:800;color:#0d7a63}"
+            ".kecil{color:#607085;font-size:13.5px}"
+            "code{background:#eef2f7;padding:2px 6px;border-radius:6px;font-size:15px}"
+            "@media(max-width:420px){body{padding:14px}"
+            ".k{margin:3vh auto;padding:22px 18px;border-radius:16px}"
+            "h3{font-size:21px}p{font-size:16.5px}.nama{font-size:22px}.jam{font-size:20px}}"
             "</style></head><body><div class='k'><h3>" + ikon + " " + judul + "</h3>"
             + isi +
             "</div></body></html>"
@@ -138,9 +167,13 @@ async def endpoint_absen_toko(request: Request, emp_id: str, toko: str):
     agen toko itu sendiri (request datang dari jaringan lokal toko).
     """
     agent = (request.headers.get("x-shop-agent") or "").strip()
+    # IP HP karyawan: HANYA untuk catatan, bukan untuk mengenali agen.
     ip_klien = (request.headers.get("x-shop-client-ip") or "").strip() or (
         request.client.host if request.client else ""
     )
+    # IP AGEN diambil dari TCP asli (X-Forwarded-For diabaikan), supaya IP HP
+    # tidak dianggap sebagai IP agen.
+    ip_agen = _ip_agen(request)
     if not agent:
         return _kartu(
             "Absen ditolak",
@@ -157,7 +190,6 @@ async def endpoint_absen_toko(request: Request, emp_id: str, toko: str):
     # Agen toko harus datang dari alamat yang memang ditandai milik toko itu
     # (mis. IP Tailscale box toko). Tanpa ini siapa pun bisa mengaku agen.
     penanda = (shop.get("ip_ranges") or "").strip()
-    ip_agen = request.client.host if request.client else ""
     if penanda and not db.ip_di_lokasi(ip_agen, shop):
         return _kartu(
             "Absen ditolak",
@@ -203,7 +235,7 @@ async def endpoint_absen_toko(request: Request, emp_id: str, toko: str):
 
 
 @app.get("/api/absen-tes", response_class=HTMLResponse)
-async def endpoint_absen_tes(request: Request, emp_id: str, toko: str):
+async def endpoint_absen_tes(request: Request, emp_id: str, toko: str | None = None):
     """UJI KONEKSI absen -- TIDAK mencatat absen dan TIDAK kirim ke channel.
 
     Hanya memeriksa hal yang bisa dikerjakan sistem saat ini:
@@ -216,6 +248,7 @@ async def endpoint_absen_tes(request: Request, emp_id: str, toko: str):
     agent = (request.headers.get("x-shop-agent") or "").strip()
     ip_klien = (request.headers.get("x-shop-client-ip") or "").strip() or (
         request.client.host if request.client else "")
+    ip_agen = _ip_agen(request)
 
     def kartu(judul: str, isi: str, status_kode: int = 200, ikon: str = "✅") -> HTMLResponse:
         return HTMLResponse(
@@ -237,11 +270,23 @@ async def endpoint_absen_tes(request: Request, emp_id: str, toko: str):
             status_code=status_kode,
         )
 
-    if not agent:
-        return kartu("Uji tidak bisa dijalankan",
-                     "<p>Halaman ini hanya bisa dibuka lewat agen toko. "
-                     "Buka menu 📍 Absen di bot, lalu pilih <b>Uji Absen</b>.</p>",
-                     400, "⚠️")
+    # `toko` boleh kosong (tautan lama / bookmark): tebak dari IP pengirim.
+    # Tanpa cadangan ini, setiap tautan yang tidak membawa kode toko dijawab
+    # 422 "Field required" dan pemilik membaca itu sebagai "absen gagal".
+    if not toko:
+        ip_tebak = ((request.headers.get("x-shop-client-ip") or "").strip()
+                    or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+                    or (request.client.host if request.client else ""))
+        tebakan = db.cari_toko_dari_ip(ip_tebak) if ip_tebak else None
+        if not tebakan:
+            return kartu(
+                "Toko belum ditentukan",
+                f"<p>Alamat ini tidak menyebut toko, dan IP Anda "
+                f"<code>{ip_tebak or '-'}</code> tidak cocok dengan jaringan toko mana pun.</p>"
+                "<p>Buka menu 📍 Absen di bot, lalu tekan tombol <b>Test</b> milik "
+                "toko tempat Anda berada.</p>",
+                400, "⚠️")
+        toko = tebakan["shop_code"]
 
     shop = db.get_shop(toko)
     if not shop:
@@ -249,8 +294,23 @@ async def endpoint_absen_tes(request: Request, emp_id: str, toko: str):
                      f"<p>Kode: <code>{toko}</code></p>", 400, "⚠️")
 
     penanda = (shop.get("ip_ranges") or "").strip()
-    ip_agen = request.client.host if request.client else ""
-    if penanda and not db.ip_di_lokasi(ip_agen, shop):
+
+    if not agent:
+        # Toko pusat tidak memakai agen: HP absen langsung ke server ini.
+        # Uji hanya boleh jalan bila IP klien memang jaringan toko tersebut.
+        ip_direct = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() \
+            or (request.client.host if request.client else "")
+        if ip_direct in ("127.0.0.1", "::1") or db.ip_di_lokasi(ip_direct, shop):
+            agent = "langsung"          # lanjut ke pemeriksaan di bawah
+        else:
+            return kartu(
+                "Uji tidak bisa dijalankan",
+                f"<p>IP Anda <code>{ip_direct}</code> bukan jaringan "
+                f"<b>{shop['shop_name']}</b>.</p>"
+                "<p>Buka menu 📍 Absen di bot, lalu pilih <b>Uji Absen</b>.</p>",
+                403, "🔴")
+
+    if penanda and agent != "langsung" and not db.ip_di_lokasi(ip_agen, shop):
         return kartu(
             "Agen tidak dikenali",
             f"<p>Toko <b>{shop['shop_name']}</b> belum mengenali agen ini "

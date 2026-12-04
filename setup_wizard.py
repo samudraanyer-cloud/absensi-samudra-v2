@@ -1078,10 +1078,15 @@ overflow:hidden;text-overflow:ellipsis;max-width:52vw}
 .brand-text p{margin:2px 0 0;font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;
 color:var(--samar);font-weight:700}
 nav{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;align-items:center}
+nav a.nav-back{display:none;color:var(--hijau, #5eead4);border-color:var(--garis)}
+@media(max-width:900px){nav a.nav-back{display:inline-flex}}
 nav a{display:inline-flex;padding:8px 13px;border:1px solid transparent;border-radius:999px;
 color:var(--redup);font-size:13px;font-weight:600}
 nav a:hover{background:var(--kartu2);color:var(--teks);border-color:var(--garis);
 text-decoration:none}
+nav a.on{background:var(--teal);color:#052029;border-color:transparent}
+nav a.on:hover{background:var(--teal);color:#052029}
+nav .nav-sep{width:1px;align-self:stretch;min-height:18px;background:var(--garis);margin:2px 4px}
 main{width:100%;max-width:940px;margin:0 auto;padding:clamp(16px,3.5vw,30px)}
 h2{margin:22px 0 10px;font-size:13px;letter-spacing:.1em;text-transform:uppercase;
 color:var(--redup)}
@@ -1194,6 +1199,43 @@ font-size:13.5px}
 border-bottom:1px dashed var(--garis);font-size:13px}
 .ringkas span:first-child{color:var(--samar)}
 .ringkas span:last-child{text-align:right;word-break:break-word}
+/* ---------- Status chip & kartu pengaturan (UI ramah awam) ---------- */
+.chip{display:inline-flex;align-items:center;gap:9px;padding:10px 14px;border-radius:12px;
+ border:1px solid var(--garis);background:var(--kartu2);font-size:13px;font-weight:700;
+ color:var(--teks);line-height:1.35}
+.chip .chip-ikon{font-size:16px;line-height:1}
+.chip .bantu{display:block;font-size:11.5px;font-weight:400;color:var(--samar);margin-top:2px}
+.chip.ok{border-color:rgba(52,211,153,.45);background:rgba(52,211,153,.09);color:#bbf7d0}
+.chip.warn{border-color:rgba(251,191,36,.45);background:rgba(251,191,36,.09);color:#fde68a}
+.chip.bad{border-color:rgba(251,113,133,.45);background:rgba(251,113,133,.09);color:#fecdd3}
+.bantu{display:block;font-size:11.5px;color:var(--samar);font-weight:400;margin-top:2px}
+.kartu-atur{padding:0;margin-bottom:0}
+.kartu-atur+.kartu-atur{margin-top:0;border-radius:0;border-top:0}
+.daftar-atur{display:flex;flex-direction:column;margin:0 0 20px}
+.daftar-atur .kartu-atur:first-child{border-radius:var(--r) var(--r) 0 0}
+.daftar-atur .kartu-atur:last-child{border-radius:0 0 var(--r) var(--r)}
+.daftar-atur .kartu-atur+.kartu-atur{border-top:1px dashed var(--garis)}
+.daftar-atur .kartu-atur .kaki{background:rgba(45,212,191,.03)}
+.kartu-atur .dalam{display:flex;gap:14px;align-items:flex-start;padding:18px clamp(16px,3vw,22px)}
+.kartu-atur .nomor{display:grid;place-items:center;flex:0 0 auto;width:30px;height:30px;
+ border-radius:50%;background:rgba(45,212,191,.12);border:1px solid rgba(45,212,191,.35);
+ color:var(--teal);font-size:13px;font-weight:700}
+.kartu-atur .ikon-besar{font-size:28px;line-height:1;flex:0 0 auto}
+.kartu-atur .isi-kartu{flex:1;min-width:0}
+.kartu-atur .isi-kartu h3{margin:0 0 5px}
+.kartu-atur .kaki{border-top:1px solid var(--garis);padding:12px clamp(16px,3vw,22px);
+ display:flex;justify-content:flex-end}
+.tombol-utama{background:linear-gradient(135deg,var(--teal),var(--langit));border-color:transparent;
+ color:#052029;font-weight:700}
+.tombol-utama:hover{filter:brightness(1.08);text-decoration:none}
+details{border:1px solid var(--garis);border-radius:var(--r);background:var(--kartu2);
+ margin-bottom:18px;overflow:hidden}
+details>summary{cursor:pointer;font-weight:700;padding:12px 16px;background:var(--kartu)}
+details>summary:hover{color:var(--teal)}
+details .isi-details{padding:4px 16px 16px}
+/* ---------- Kartu status 3 chip ---------- */
+.baris-chip{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 18px}
+.baris-chip .chip{flex:1 1 180px}
 """
 
 JS = r"""
@@ -1343,9 +1385,12 @@ def _kerangka(judul: str, isi: str, *, refresh: int | None = None,
     mode = _mode()
     tautan = ""
     if nav:
-        tautan = ('<nav><a href="/setup/pengaturan">⚙️ Pengaturan</a>'
+        tautan = ('<nav><a class="nav-back" href="/dashboard">‹ Kembali</a>'
+                  + '<a href="/dashboard">🏠 Home</a>'
+                  + '<a class="on" href="/setup/pengaturan" aria-current="page">⚙️ Setting</a>'
+                  + '<a href="/panel/sistem">🖥️ Sistem</a>'
+                  + '<span class="nav-sep" aria-hidden="true"></span>'
                   + '<a href="/setup/terpasang">📋 Ringkasan terpasang</a>'
-                  + ('<a href="/dashboard">📊 Dashboard</a>' if mode == "panel" else "")
                   + '<a href="/setup/status">🩺 Status</a>'
                   + '<a href="/setup/keluar">🚪 Keluar</a></nav>')
     meta = f'<meta http-equiv="refresh" content="{int(refresh)}">' if refresh else ""
@@ -1500,7 +1545,8 @@ beberapa kabel jaringan, jangan pilih IP yang tidak bisa dijangkau HP.</p></div>
 <p class="petunjuk">Tailscale dipakai untuk menghubungkan box cabang ke server pusat.
 HP karyawan memakai alamat LAN.</p>
 </section><div class="aksi"><button class="utama" type="submit">Simpan &amp; Lanjut →</button>
-<a class="tombol" href="/setup/terpasang">📋 Ringkasan terpasang</a></div></form>"""
+<a class="tombol" href="/setup/terpasang">📋 Ringkasan terpasang</a>
+<a class="tombol" href="/setup/pengaturan">✖ Batal</a></div></form>"""
     return _kerangka("Langkah 1 — Identitas", isi)
 
 
@@ -1544,7 +1590,8 @@ dan muncul pesan 409, hentikan layanan dulu, kirim /start ke bot, lalu coba lagi
 <label style="display:flex;gap:9px;align-items:flex-start;font-weight:400;color:var(--teks)">
 <input type="checkbox" name="test_mode" value="1" style="margin-top:3px" {'checked' if d['test_mode'] == '1' else ''}>
 <span>Tahan pesan channel ke <code>channel-tertahan.log</code> (tidak dikirim sungguhan)</span></label>
-</section><div class="aksi"><button class="utama" type="submit">Simpan &amp; Lanjut →</button></div></form>"""
+</section><div class="aksi"><button class="utama" type="submit">Simpan &amp; Lanjut →</button>
+<a class="tombol" href="/setup/pengaturan">✖ Batal</a></div></form>"""
     return _kerangka("Langkah 2 — Telegram", isi)
 
 
@@ -1691,7 +1738,8 @@ Lihat kunci publik pusat (untuk dipasang manual)</summary>
 <p class="petunjuk">Bila tombol ini berhasil, bot juga bisa menampilkan kondisi cabang:
 🛡️ Panel Admin → 🏬 Cabang → Pantau.</p>
 </div>
-</section><div class="aksi"><button class="utama" type="submit">Simpan &amp; Lanjut →</button></div></form>"""
+</section><div class="aksi"><button class="utama" type="submit">Simpan &amp; Lanjut →</button>
+<a class="tombol" href="/setup/pengaturan">✖ Batal</a></div></form>"""
     return _kerangka("Langkah 3 — Cabang", isi)
 
 
@@ -1746,7 +1794,8 @@ Isi 0 bila bonus peringkat tidak dipakai.</p>
 <div class="kode" id="pratinjau-bonus" style="white-space:pre-wrap"></div>
 <p class="catatan">Format jam HH:MM. Nominal uang angka rupiah 0–10.000.000.
 Pratinjau berubah otomatis saat Anda mengetik.</p>
-</section><div class="aksi"><button class="utama" type="submit">Simpan &amp; Lanjut →</button></div></form>"""
+</section><div class="aksi"><button class="utama" type="submit">Simpan &amp; Lanjut →</button>
+<a class="tombol" href="/setup/pengaturan">✖ Batal</a></div></form>"""
     return _kerangka("Langkah 4 — Jam & Bonus", isi)
 
 
@@ -1787,6 +1836,7 @@ ditulis bila kolom diisi.</p>
 </section><div class="aksi">
 <button class="utama" type="submit" formaction="/setup/terapkan">💾 Simpan &amp; Jalankan</button>
 <button type="submit">Simpan saja</button>
+<a class="tombol" href="/setup/pengaturan">✖ Batal</a>
 </div></form>"""
     return _kerangka("Langkah 5 — Terapkan", isi)
 
@@ -2767,12 +2817,15 @@ async def setup_terapkan(request: Request):
 
 
 def _kartu_atur(n: int, ikon: str, judul: str, ringkas: str) -> str:
-    return (f'<section class="kartu"><div style="display:flex;gap:12px;align-items:flex-start">'
-            f'<div style="font-size:24px;line-height:1">{ikon}</div><div style="flex:1;min-width:0">'
-            f'<h3 style="margin:0 0 4px">{e(judul)}</h3>'
+    return (f'<section class="kartu kartu-atur">'
+            f'<div class="dalam">'
+            f'<div class="ikon-besar">{ikon}</div>'
+            f'<div class="isi-kartu">'
+            f'<h3><span class="nomor">{n}</span> {e(judul)}</h3>'
             f'<div class="petunjuk" style="margin:0">{ringkas}</div></div></div>'
-            f'<div class="aksi" style="margin-top:12px">'
-            f'<a class="tombol mini utama" href="/setup/langkah/{n}">Ubah</a></div></section>')
+            f'<div class="kaki">'
+            f'<a class="tombol mini tombol-utama" href="/setup/langkah/{n}">'
+            f'Periksa &amp; ubah</a></div></section>')
 
 
 def _halaman_pengaturan(request: Request) -> HTMLResponse:
@@ -2805,10 +2858,33 @@ def _halaman_pengaturan(request: Request) -> HTMLResponse:
         except (TypeError, ValueError):
             return "—"
 
+    chip_bot = "ok" if token_ada else "bad"
+    teks_bot = "tersambung" if token_ada else "belum tersambung"
+    ikon_bot = "✅" if token_ada else "❌"
+    chip_sandi = "ok" if sandi else "bad"
+    teks_sandi = "sudah" if sandi else "belum"
+    ikon_sandi = "✅" if sandi else "❌"
+    chip_toko = "ok" if aktif else "warn"
+    ikon_toko = "✅" if aktif else "⚠️"
     isi = f"""<div class="kepala"><p class="eyebrow">Pusat pengaturan</p>
 <h1 class="judul">Pengaturan Aplikasi</h1>
-<p class="sub">Semua yang diisi saat pemasangan bisa dilihat dan diubah lagi di sini.
-Pilih bagian yang ingin diperiksa atau diperbaiki.</p></div>{_flash(request)}
+<p class="sub">Di sini Anda bisa memperbaiki pengaturan tanpa memasang ulang.
+Pilih bagian yang ingin diperiksa, lalu ikuti langkahnya.</p></div>{_flash(request)}
+<div class="baris-chip" aria-label="Status aplikasi">
+  <div class="chip {chip_bot}"><span class="chip-ikon">{ikon_bot}</span>
+    <span>Bot Telegram: <b>{teks_bot}</b>
+    <span class="bantu">Penghubung pesan absen dan pengumuman.</span></span></div>
+  <div class="chip {chip_sandi}"><span class="chip-ikon">{ikon_sandi}</span>
+    <span>Sandi dashboard: <b>{teks_sandi}</b>
+    <span class="bantu">Kunci untuk masuk ke panel ini.</span></span></div>
+  <div class="chip {chip_toko}"><span class="chip-ikon">{ikon_toko}</span>
+    <span>Toko aktif: <b>{len(aktif)}</b>
+    <span class="bantu">Toko yang sedang dipantau aplikasi.</span></span></div>
+</div>
+<h2>Untuk admin</h2>
+<p class="petunjuk">Lima bagian utama. Klik "Periksa &amp; ubah" pada bagian yang
+ingin diperbaiki.</p>
+<div class="daftar-atur">
 {_kartu_atur(1, "🏪", "Identitas &amp; alamat",
   f"Nama usaha <b>{e(_env_get('NAMA_USAHA', '-'))}</b> · bot {e(_env_get('BOT_URL', '-'))}<br>"
   f"Host/port {e(_env_get('HOST', '0.0.0.0'))}:{e(_env_get('PORT', '8000'))} · "
@@ -2830,11 +2906,29 @@ Pilih bagian yang ingin diperiksa atau diperbaiki.</p></div>{_flash(request)}
   f"Sandi dashboard <b>{'sudah diatur' if sandi else 'BELUM diatur'}</b> · "
   f"token panel {'ada' if _env_get('PANEL_TOKEN') else 'memakai sandi dashboard'}<br>"
   "Ganti sandi, lalu simpan. Restart layanan hanya perlu bila mengubah port/host.")}
-<section class="kartu"><h3 style="margin-top:0">Periksa cepat</h3>
-<p class="petunjuk">Lihat nilai yang sedang tersimpan (tersensor) atau uji layanan.</p>
-<div class="aksi"><a class="tombol mini" href="/setup/terpasang">📋 Ringkasan terpasang</a>
-<a class="tombol mini" href="/setup/status">🩺 Status layanan</a>
-<a class="tombol mini" href="/dashboard">📊 Dashboard</a></div></section>"""
+</div>
+<details>
+  <summary>⚙️ Pengaturan teknis (untuk teknisi)</summary>
+  <div class="isi-details">
+    <p class="petunjuk">Alat bantu pemeriksaan. Aman dibuka kapan saja.</p>
+    <div class="info">
+      <div><span>📋</span><span><b>Ringkasan terpasang</b> — nilai pengaturan yang sedang
+        tersimpan (sandi disamarkan).</span></div>
+      <div><span>🩺</span><span><b>Status layanan</b> — apakah aplikasi dan bot berjalan
+        normal.</span></div>
+      <div><span>📜</span><span><b>Log</b> — catatan kejadian terakhir untuk mencari
+        penyebab gangguan.</span></div>
+    </div>
+    <div class="aksi">
+      <a class="tombol mini" href="/setup/terpasang">📋 Ringkasan terpasang</a>
+      <a class="tombol mini" href="/setup/status">🩺 Status layanan</a>
+      <a class="tombol mini" href="/panel/log">📜 Log</a>
+    </div>
+  </div>
+</details>
+<div class="aksi" style="margin-top:4px">
+  <a class="tombol tombol-utama" href="/dashboard">📊 Buka Dashboard</a>
+</div>"""
     return HTMLResponse(_kerangka("Pengaturan Aplikasi", isi))
 
 

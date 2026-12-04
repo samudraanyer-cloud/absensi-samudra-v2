@@ -7,7 +7,13 @@ import os
 from aiogram import Bot, Dispatcher
 
 import database as db
-from bot import router, channel_rekap_loop, libur_rollover_loop, lembur_pengumuman_loop
+from bot import (router, channel_rekap_loop, libur_rollover_loop,
+                 lembur_pengumuman_loop, pengingat_gajian_loop)
+import tutup_toko
+import jadwal_tugas
+import bot_jadwal
+import notice
+import pembersih_channel
 from api_server import set_bot_client, app as fastapi_app
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "ISI_BOT_TOKEN_ANDA")
@@ -21,6 +27,10 @@ TOKEN_VALID = (bool(BOT_TOKEN) and BOT_TOKEN != "ISI_BOT_TOKEN_ANDA"
 
 async def main() -> None:
     db.init_db(admin_telegram_id=ADMIN_TG_ID)
+    try:
+        db.migrasi_periode_bayar_bulanan()
+    except Exception as exc:  # noqa: BLE001 - jangan gagalkan startup
+        print(f"[migrasi-periode] gagal: {exc}", flush=True)
 
     config = uvicorn.Config(fastapi_app, host=HOST, port=PORT, log_level="info")
     server = uvicorn.Server(config)
@@ -59,6 +69,10 @@ async def main() -> None:
 
     dp = Dispatcher()
     dp.include_router(router)
+    dp.include_router(tutup_toko.router)
+    dp.include_router(jadwal_tugas.router)
+    dp.include_router(bot_jadwal.router)
+    dp.include_router(notice.router)
 
     await asyncio.gather(
         server.serve(),
@@ -66,6 +80,11 @@ async def main() -> None:
         channel_rekap_loop(bot),
         libur_rollover_loop(bot),
         lembur_pengumuman_loop(bot),
+        pengingat_gajian_loop(bot),
+        tutup_toko.tutup_loop(bot),
+        jadwal_tugas.jadwal_loop(bot),
+        notice.notice_loop(bot),
+        pembersih_channel.bersih_loop(bot),
     )
 
 

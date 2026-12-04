@@ -3,6 +3,7 @@ import asyncio
 import html as _html
 import os
 import json
+import random
 import re
 import subprocess
 import time as _jam_sistem
@@ -87,6 +88,7 @@ class AdminStates(StatesGroup):
     waiting_shop_name = State()
     waiting_shop_url = State()
     waiting_shop_ip = State()
+    waiting_edit_shop_name = State()
     # Ubah data karyawan dengan ID tetap
     waiting_edit_name = State()
     waiting_edit_salary = State()
@@ -101,6 +103,8 @@ class AdminStates(StatesGroup):
     waiting_kasbon_reason = State()
     # Nominal potongan kasbon saat menyusun slip (DRAFT)
     waiting_slip_potongan = State()
+    # Nominal uang muka gaji (bukan kasbon) saat penyerahan lebih awal
+    waiting_gaji_muka = State()
     # Koreksi kasbon yang salah input
     waiting_kasbon_edit_nominal = State()
     waiting_kasbon_edit_reason = State()
@@ -296,9 +300,14 @@ def kb_dua_kolom(pasangan: list) -> InlineKeyboardMarkup:
 
     Entri: (teks_kiri, data_kiri, teks_kanan, data_kanan). Bila tombol kanan
     None, tombol kiri dibuat selebar baris sendiri (baris terakhir ganjil).
+    Entri 2 nilai (teks, data) juga diterima = satu tombol selebar baris.
     """
     rows = []
-    for kiri_t, kiri_d, kanan_t, kanan_d in pasangan:
+    for entri in pasangan:
+        if len(entri) == 2:
+            kiri_t, kiri_d, kanan_t, kanan_d = entri[0], entri[1], None, None
+        else:
+            kiri_t, kiri_d, kanan_t, kanan_d = entri[:4]
         baris = [InlineKeyboardButton(text=kiri_t, callback_data=kiri_d)]
         if kanan_t and kanan_d:
             baris.append(InlineKeyboardButton(text=kanan_t, callback_data=kanan_d))
@@ -321,12 +330,12 @@ def kb_main(emp: Dict[str, Any]) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="🌙 Lembur", callback_data="menu:lembur"),
         ],
         [
-            InlineKeyboardButton(text="👤 Profil", callback_data="menu:ubah_data"),
+            InlineKeyboardButton(text="👤 Ganti Nama", callback_data="menu:ubah_data"),
             InlineKeyboardButton(text="🏆 Peringkat", callback_data="admin:ranking"),
         ],
     ]
     if emp.get("role") == "admin":
-        rows.append([InlineKeyboardButton(text="🛡️ Panel Admin", callback_data="admin:home")])
+        rows.append([InlineKeyboardButton(text="🛡️➡️ Panel Admin", callback_data="admin:home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -754,11 +763,12 @@ async def cb_menu_absen(cb: CallbackQuery) -> None:
     if toko_aktif:
         baris_uji = [InlineKeyboardButton(
             text=f"🧪 Test {t['shop_name']}",
-            url=f"{t['agent_url'].rstrip('/')}/api/absen-tes?emp_id={emp['emp_id']}")
+            url=f"{t['agent_url'].rstrip('/')}/api/absen-tes"
+                f"?emp_id={emp['emp_id']}&toko={t['shop_code']}")
             for t in toko_aktif][:2]
         rows.append(baris_uji)
     rows.append([InlineKeyboardButton(text="📜 Riwayat Absen", callback_data="absen:riwayat")])
-    rows.append([InlineKeyboardButton(text="⬅️ Menu Utama", callback_data="back:home")])
+    rows.append([InlineKeyboardButton(text="🏠 Menu Absen", callback_data="back:home")])
     kb = InlineKeyboardMarkup(inline_keyboard=rows)
     rules = db.get_bonus_rules()
     now = db.now_wib()
@@ -870,7 +880,7 @@ async def proses_absen_dan_notifikasi_channel(bot: Bot, emp_id: str, shop_code: 
         teks_ch = (
             "✅ <b>ABSENSI BERHASIL</b>\n"
             f"Nama  : <b>{detail['full_name']}</b> (<code>{detail['emp_id']}</code>)\n"
-            f"Waktu : <b>{detail['check_in_time']} WIB</b> ({detail['shop_code']})"
+            f"Waktu : <b>{detail['check_in_time']} WIB</b> ({detail.get('shop_name') or detail['shop_code']})"
         )
         msg_ch = await kirim_channel(bot, teks_ch)
         if msg_ch and getattr(msg_ch, "message_id", None):
@@ -885,7 +895,7 @@ def teks_karyawan_absen(detail: Dict[str, Any]) -> str:
     bonus = int(detail.get("bonus_awarded") or 0)
     return (
         f"<b>{detail.get('full_name')}</b> Absen Masuk Pukul <b>{jam} WIB</b> "
-        f"via <b>{detail.get('shop_code')}</b>.\n"
+        f"via <b>{detail.get('shop_name') or detail.get('shop_code')}</b>.\n"
         f"Bonus <b>{fmt_rp(bonus)}</b>\n\n"
         "Cek bonus di menu <b>🎁 Bonus &amp; Gaji</b>."
     )
@@ -955,7 +965,7 @@ def kb_menu_bonus() -> InlineKeyboardMarkup:
             [InlineKeyboardButton(text="🏆 Bonus Terbanyak",
                                   callback_data="rank:bonus")],
             [InlineKeyboardButton(text="❓ Tentang Bonus", callback_data="bonus:tentang")],
-            [InlineKeyboardButton(text="⬅️ Menu Utama", callback_data="back:home")],
+            [InlineKeyboardButton(text="⬅️ Menu Absen", callback_data="back:home")],
         ]
     )
 
@@ -1204,7 +1214,7 @@ async def cb_menu_libur(cb: CallbackQuery) -> None:
                 InlineKeyboardButton(text="👥 Siapa Libur?", callback_data="libur:hari_ini_siapa"),
             ],
             [InlineKeyboardButton(text="🌙 Lembur", callback_data="menu:lembur")],
-            [InlineKeyboardButton(text="⬅️ Menu Utama", callback_data="back:home")],
+            [InlineKeyboardButton(text="⬅️ Menu Absen", callback_data="back:home")],
         ]
     )
     now = db.now_wib()
@@ -1394,7 +1404,7 @@ async def cb_menu_kasbon(cb: CallbackQuery) -> None:
                 InlineKeyboardButton(text="💵 Sisa Kasbon", callback_data="kasbon:nilai"),
                 InlineKeyboardButton(text="📜 Riwayat", callback_data="kasbon:riwayat"),
             ],
-            [InlineKeyboardButton(text="⬅️ Menu Utama", callback_data="back:home")],
+            [InlineKeyboardButton(text="⬅️ Menu Absen", callback_data="back:home")],
         ]
     )
     await _render(
@@ -1470,7 +1480,7 @@ async def cb_menu_ubah_data(cb: CallbackQuery) -> None:
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="✏️ Ubah Nama", callback_data="ubah:nama")],
-            [InlineKeyboardButton(text="⬅️ Menu Utama", callback_data="back:home")],
+            [InlineKeyboardButton(text="⬅️ Menu Absen", callback_data="back:home")],
         ]
     )
     await _render(
@@ -1970,16 +1980,21 @@ def _teks_sistem() -> str:
     i = _info_layanan()
     srv = _srv_semua()
     cabang = srv[1:]
+    try:
+        cabang_asli = sistem.cabang_saja()
+    except Exception:  # noqa: BLE001
+        cabang_asli = {}
+    n_cabang = len(cabang_asli)
     return (
         f"<b>⚙️ Sistem</b>\n"
         f"{GARIS}\n"
         f"<b>💻 Software</b> — aplikasi absensi\n"
         f"  Versi {i['versi']} · {'🟢 jalan' if i['aktif'] else '🔴 mati'}"
         f" · uptime {i['uptime']}\n"
-        f"  Toko terdaftar {len(cabang) + 1} (pusat + {len(cabang)} cabang)\n\n"
+        f"  Toko terdaftar {n_cabang + 1} (pusat + {n_cabang} cabang)\n\n"
         f"<b>🖥️ Hardware</b> — mesin &amp; jaringan\n"
         f"  Pusat: {_pendek(srv[0]['nama'], 28)}\n"
-        + (f"  Cabang: {len(cabang)} box (dibaca lewat Tailscale)\n" if cabang else
+        + (f"  Cabang: {n_cabang} box (dibaca lewat Tailscale)\n" if n_cabang else
            "  Cabang: belum ada\n")
         + "\n<i>Pilih salah satu pintu di bawah.</i>"
     )
@@ -2044,7 +2059,8 @@ def _port_hidup(ip: str, port: int, jeda: float = 1.2) -> bool:
 
 def _srv_semua() -> list[dict]:
     """Server utama dulu, lalu server tambahan -- masing-masing dengan status."""
-    utama = {"nama": "Toko Pusat (hg680p-absen)", "ip": "lokal",
+    import socket as _sock
+    utama = {"nama": f"{_mon_nama_pusat()} ({_sock.gethostname()})", "ip": "lokal",
              "port": int(os.getenv("PORT") or 8000), "utama": True}
     try:
         for d in _ip_lokal():
@@ -3627,32 +3643,56 @@ async def cb_admin_home(cb: CallbackQuery, state: FSMContext) -> None:
     if not await _get_admin_or_notify(cb):
         return
     # Panel admin: pola 2 kolom (kanan-kiri) per baris, termasuk baris terakhir.
+    # Peringkat dihapus dari panel (sudah ada di dashboard karyawan yang juga
+    # bisa dibuka admin). Persetujuan pindah ke menu Input Manual. Aturan Bonus,
+    # Link Absen, dan Masuk Website pindah ke menu Setting.
     pasangan = [
-        ("📊 Ringkasan", "admin:ringkasan", "✅ Persetujuan", "admin:persetujuan"),
-        ("📝 Input Manual", "admin:input_manual", "💸 Penggajian", "admin:slip_list"),
-        ("👥 Karyawan", "admin:karyawan", "🏆 Peringkat", "admin:ranking"),
-        ("📈 Laporan", "admin:laporan", "⚙️ Aturan Bonus", "admin:bonus_rules"),
-        ("🔗 Link Absen", "admin:toko", "🔄⚙️ Sistem", "admin:sistem"),
+        ("📊 Ringkasan", "admin:ringkasan", "📝 Input Manual", "admin:input_manual"),
+        ("💰 GAJI", "admin:slip_list", "👥 Karyawan", "admin:karyawan"),
+        ("📈 Laporan", "admin:laporan", "⚙️ Setting", "admin:setting"),
+        ("📋 Jadwal Tugas", "admin:jadwal", "📣 Notice & Tugas", "admin:notice"),
+        ("🔄⚙️ Sistem", "admin:sistem"),
     ]
     kb = kb_dua_kolom(pasangan)
-    # satu pintu: dashboard web (berisi panel admin sebagai sub-menu)
     kb.inline_keyboard.append([
-        InlineKeyboardButton(text="🌐 Masuk Website", url=DASHBOARD_URL),
-        InlineKeyboardButton(text="⬅️ Menu Utama", callback_data="back:home"),
+        InlineKeyboardButton(text="🍔 Menu Absen", callback_data="back:home"),
     ])
     today_str = db.now_wib().strftime("%Y-%m-%d")
     with db.get_conn() as conn:
         hadir = conn.execute("SELECT COUNT(*) AS c FROM attendances WHERE work_date = ?",
                              (today_str,)).fetchone()["c"]
-        belum = max(0, len(db.list_employees(include_inactive=False)) - hadir)
         libur = conn.execute("SELECT COUNT(*) AS c FROM leaves WHERE leave_date = ?",
                              (today_str,)).fetchone()["c"]
-        pending_reg = conn.execute(
-            "SELECT COUNT(*) AS c FROM registrations WHERE status = 'pending'").fetchone()["c"]
-        pending_nama = conn.execute(
-            "SELECT COUNT(*) AS c FROM name_requests WHERE status = 'pending'").fetchone()["c"]
-        pending_kasbon = conn.execute(
-            "SELECT COUNT(*) AS c FROM cash_advances WHERE status = 'pending'").fetchone()["c"]
+        n_draft = conn.execute(
+            "SELECT COUNT(*) AS c FROM payrolls WHERE accept_status = 'draft'").fetchone()["c"]
+        n_tunggu = conn.execute(
+            "SELECT COUNT(*) AS c FROM payrolls WHERE accept_status = 'pending'").fetchone()["c"]
+    total_staf = len([e for e in db.list_employees(include_inactive=False)
+                      if e.get("role") != "admin"])
+    belum = max(0, total_staf - hadir)
+    # Gajian terdekat: karyawan aktif dengan jumlah hari paling sedikit.
+    terdekat = []
+    try:
+        for e in db.list_employees(include_inactive=False):
+            if e.get("role") == "admin":
+                continue
+            per = db.periode_gaji(e)
+            j = db.jendela_serah(per)
+            if db.slip_lunas(e["emp_id"], per["label"]):
+                continue
+            terdekat.append((int(j["hari"]), e["full_name"], per["jatuh_tempo"]))
+        terdekat.sort()
+    except Exception:  # noqa: BLE001
+        terdekat = []
+    baris_gaji = ""
+    if terdekat:
+        h, nama, tempo = terdekat[0]
+        sisa = ("hari ini" if h == 0 else
+                f"{h} hari lagi" if h > 0 else f"lewat {abs(h)} hari")
+        kawanan = [n for hh, n, _ in terdekat if hh == h][1:]
+        siapa = nama + (f" +{len(kawanan)}" if kawanan else "")
+        d, m = tempo[8:10], tempo[5:7]
+        baris_gaji = f"Gajian terdekat: <b>{siapa}</b> — {sisa} ({d}/{m})\n"
     await _render(
         cb,
         "<b>🛡️ Panel Admin</b>\n"
@@ -3660,9 +3700,10 @@ async def cb_admin_home(cb: CallbackQuery, state: FSMContext) -> None:
         f"Hadir hari ini : <b>{hadir}</b>"
         + (f" • libur <b>{libur}</b>" if libur else "")
         + f" • belum absen <b>{belum}</b>\n"
-        f"Persetujuan    : <b>{pending_reg + pending_nama}</b> menunggu"
-        f" ({pending_reg} daftar · {pending_nama} ubah nama)\n"
-        f"Kasbon pending : <b>{pending_kasbon}</b>\n\n"
+        + baris_gaji
+        + f"Slip belum diserahkan : <b>{n_draft}</b> draft"
+        + (f" • <b>{n_tunggu}</b> menunggu" if n_tunggu else "")
+        + "\n\n"
         "Pilih menu:",
         kb,
     )
@@ -3676,8 +3717,33 @@ async def cb_admin_ringkasan(cb: CallbackQuery) -> None:
     with db.get_conn() as conn:
         hadir = conn.execute("SELECT COUNT(*) AS c FROM attendances WHERE work_date = ?", (today_str,)).fetchone()["c"]
         libur = conn.execute("SELECT COUNT(*) AS c FROM leaves WHERE leave_date = ?", (today_str,)).fetchone()["c"]
-        pending_reg = conn.execute("SELECT COUNT(*) AS c FROM registrations WHERE status = 'pending'").fetchone()["c"]
-        pending_kasbon = conn.execute("SELECT COUNT(*) AS c FROM cash_advances WHERE status = 'pending'").fetchone()["c"]
+        n_draft = conn.execute("SELECT COUNT(*) AS c FROM payrolls WHERE accept_status = 'draft'").fetchone()["c"]
+        n_tunggu = conn.execute("SELECT COUNT(*) AS c FROM payrolls WHERE accept_status = 'pending'").fetchone()["c"]
+    total_staf = len([e for e in db.list_employees(include_inactive=False)
+                      if e.get("role") != "admin"])
+    belum = max(0, total_staf - hadir)
+    terdekat = []
+    try:
+        for e in db.list_employees(include_inactive=False):
+            if e.get("role") == "admin":
+                continue
+            per = db.periode_gaji(e)
+            j = db.jendela_serah(per)
+            if db.slip_lunas(e["emp_id"], per["label"]):
+                continue
+            terdekat.append((int(j["hari"]), e["full_name"], per["jatuh_tempo"]))
+        terdekat.sort()
+    except Exception:  # noqa: BLE001
+        terdekat = []
+    baris_gaji = ""
+    if terdekat:
+        h, nama, tempo = terdekat[0]
+        sisa = ("hari ini" if h == 0 else
+                f"{h} hari lagi" if h > 0 else f"lewat {abs(h)} hari")
+        kawanan = [n for hh, n, _ in terdekat if hh == h][1:]
+        siapa = nama + (f" +{len(kawanan)}" if kawanan else "")
+        d, m = tempo[8:10], tempo[5:7]
+        baris_gaji = f"Gajian terdekat: <b>{siapa}</b> — {sisa} ({d}/{m})\n"
     await _render(
         cb,
         f"<b>📊 Ringkasan Hari Ini</b>\n"
@@ -3685,8 +3751,10 @@ async def cb_admin_ringkasan(cb: CallbackQuery) -> None:
         f"Tanggal       : <code>{today_str}</code>\n"
         f"Hadir         : <b>{hadir}</b>\n"
         f"Libur         : <b>{libur}</b>\n"
-        f"Pendaftaran   : <b>{pending_reg}</b> menunggu\n"
-        f"Kasbon pending: <b>{pending_kasbon}</b>",
+        f"Belum absen   : <b>{belum}</b>\n"
+        + baris_gaji
+        + f"Slip draft    : <b>{n_draft}</b>\n"
+        f"Slip menunggu : <b>{n_tunggu}</b>",
         kb_back("admin:home"),
     )
 
@@ -4290,7 +4358,7 @@ def _teks_persetujuan() -> str:
     return teks
 
 
-def _kb_persetujuan() -> InlineKeyboardMarkup:
+def _kb_persetujuan(kembali: str = "admin:home") -> InlineKeyboardMarkup:
     rows = []
     for r in db.list_registrations("pending"):
         rows.append([
@@ -4303,7 +4371,7 @@ def _kb_persetujuan() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text=f"✅ Nama #{r['id']}", callback_data=f"name:acc:{r['id']}"),
             InlineKeyboardButton(text=f"❌ Nama #{r['id']}", callback_data=f"name:rej:{r['id']}"),
         ])
-    rows.append([InlineKeyboardButton(text="⬅️ Panel Admin", callback_data="admin:home")])
+    rows.append([InlineKeyboardButton(text="⬅️ Input Manual", callback_data=kembali)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -4311,7 +4379,7 @@ def _kb_persetujuan() -> InlineKeyboardMarkup:
 async def cb_admin_persetujuan(cb: CallbackQuery) -> None:
     if not await _get_admin_or_notify(cb):
         return
-    await _render(cb, _teks_persetujuan(), _kb_persetujuan())
+    await _render(cb, _teks_persetujuan(), _kb_persetujuan("admin:input_manual"))
 
 
 # Alias lama supaya tombol/pesan yang sudah terkirim tetap berfungsi.
@@ -4319,7 +4387,7 @@ async def cb_admin_persetujuan(cb: CallbackQuery) -> None:
 async def cb_admin_reg_list(cb: CallbackQuery) -> None:
     if not await _get_admin_or_notify(cb):
         return
-    await _render(cb, _teks_persetujuan(), _kb_persetujuan())
+    await _render(cb, _teks_persetujuan(), _kb_persetujuan("admin:input_manual"))
 
 
 @router.callback_query(F.data.startswith("reg:link:"))
@@ -4425,15 +4493,20 @@ def _sync_gaji_slip_draft(emp_id: str, emp: Optional[Dict[str, Any]] = None) -> 
 
     Yang disamakan:
       • gaji pokok  -> gaji karyawan saat ini
-      • bonus       -> SALDO BONUS TERBARU (bukan nilai saat slip dibuat)
-      • lembur      -> saldo lembur yang belum dibayar
+      • bonus       -> bonus dalam rentang kerja slip (bulanan) / saldo terbaru
+      • lembur      -> lembur dalam rentang kerja slip (bulanan) / saldo terbaru
       • potongan    -> tidak boleh melebihi gaji pokok & sisa kasbon
+      • uang muka   -> total uang muka gaji open periode slip
     Slip pending/sudah diserahkan TIDAK disentuh (angka sudah dibekukan dan
-    sudah dilihat karyawan).
+    sudah dilihat karyawan). Slip dengan bonus_ditahan=1 tetap menahan bonus.
     """
     emp = emp or db.get_employee_by_id(emp_id) or {}
+    db.init_payroll_status()
+    db.init_gaji_muka()
     gaji_baru = int(emp.get("base_salary") or 0)
     bonus_baru = int(emp.get("bonus_balance") or 0)
+    per_sekarang = db.periode_gaji(emp)
+    pakai_rentang = str(emp.get("salary_type") or "").lower() == "bulanan"
     diubah = 0
     with db.get_conn() as conn:
         rows = conn.execute(
@@ -4445,20 +4518,33 @@ def _sync_gaji_slip_draft(emp_id: str, emp: Optional[Dict[str, Any]] = None) -> 
             lembur = (int(r["total_lembur"] or 0) if "total_lembur" in r.keys()
                       else int(r["lembur_belum"] or 0) if "lembur_belum" in r.keys() else 0)
             potongan_lama = int(r["total_kasbon"] or 0)
+            ditahan = int(r["bonus_ditahan"] or 0) if "bonus_ditahan" in r.keys() else 0
+            if (pakai_rentang and not ditahan
+                    and r["period_label"] == per_sekarang.get("label")):
+                mulai, selesai = db.rentang_kerja(per_sekarang)
+                bonus_target = db.bonus_rentang(emp_id, mulai, selesai)
+                lembur_target = db.lembur_rentang(emp_id, mulai, selesai)
+            else:
+                bonus_target = 0 if ditahan else bonus_baru
+                lembur_target = 0 if ditahan else lembur
+            uang_lama = (int(r["total_gaji_muka"] or 0)
+                         if "total_gaji_muka" in r.keys() else 0)
+            uang = db._total_gaji_muka_conn(conn, emp_id, r["period_label"])
             # Potongan tidak boleh melebihi gaji pokok baru maupun sisa kasbon.
             kasbon = int(conn.execute(
                 "SELECT COALESCE(SUM(amount),0) AS t FROM cash_advances "
                 "WHERE emp_id = ? AND status = 'approved'",
                 (emp_id,)).fetchone()["t"] or 0)
             potongan = min(potongan_lama, gaji_baru if gaji_baru > 0 else 0, kasbon)
-            if (gaji_lama == gaji_baru and bonus_lama == bonus_baru
-                    and potongan == potongan_lama):
+            if (gaji_lama == gaji_baru and bonus_lama == bonus_target
+                    and lembur == lembur_target and potongan == potongan_lama
+                    and uang_lama == uang):
                 continue
-            bersih = gaji_baru + bonus_baru + lembur - potongan
+            bersih = gaji_baru + bonus_target + lembur_target - potongan - uang
             conn.execute(
                 "UPDATE payrolls SET base_salary = ?, total_bonus = ?, total_kasbon = ?, "
-                "kasbon_potong = ?, net_salary = ? WHERE id = ?",
-                (gaji_baru, bonus_baru, potongan, str(potongan), bersih, r["id"]))
+                "kasbon_potong = ?, total_gaji_muka = ?, net_salary = ? WHERE id = ?",
+                (gaji_baru, bonus_target, potongan, str(potongan), uang, bersih, r["id"]))
             diubah += 1
         conn.commit()
     return diubah > 0
@@ -4514,21 +4600,33 @@ def _teks_slip(emp: Dict[str, Any], per: Dict[str, Any],
     bonus = int(p["total_bonus"] or 0)
     lembur = int(p["total_lembur"] or 0) if "total_lembur" in p.keys() else 0
     pot = int(p["total_kasbon"] or 0)
+    uang_muka = int(p["total_gaji_muka"] or 0) if "total_gaji_muka" in p.keys() else 0
+    ditahan = int(p["bonus_ditahan"] or 0) if "bonus_ditahan" in p.keys() else 0
     bersih = int(p["net_salary"] or 0)
     sisa_kasbon = db.total_kasbon_aktif(emp["emp_id"])
     sisa_setelah = max(0, sisa_kasbon - pot)
+    try:
+        tempo_tgl = datetime.strptime(str(per["jatuh_tempo"])[:10], "%Y-%m-%d").date()
+        hari = (int(per["hari_lebih_awal"]) if per.get("hari_lebih_awal") is not None
+                else (tempo_tgl - db.now_wib().date()).days)
+    except Exception:  # noqa: BLE001
+        hari = 0
+    info_hari = (f"{hari} hari lagi" if hari >= 0 else f"lewat {abs(hari)} hari")
     return (
         f"<b>🧾 Slip Gaji — {emp['full_name']}</b>\n"
         f"{GARIS}\n"
         f"Status      : {label}\n"
-        f"Periode     : <code>{per['label']}</code> ({per['keterangan']})\n"
-        f"Jatuh tempo : <code>{per['jatuh_tempo']}</code>"
+        f"Periode     : <code>{per['label']}</code>\n"
+        f"Rentang kerja : {per['mulai']} s/d {per['selesai']}\n"
+        f"Jatuh tempo : <code>{per['jatuh_tempo']}</code> ({info_hari})"
         + ("  🔔\n" if per["sudah_waktunya"] and st == "draft" else "\n") +
         f"{GARIS}\n"
         f"Gaji pokok  : <b>{fmt_rp(gaji)}</b>\n"
         f"Bonus       : <b>+{fmt_rp(bonus)}</b>\n"
         + (f"Lembur      : <b>+{fmt_rp(lembur)}</b>\n" if lembur else "") +
-        f"Potongan kasbon : <b>-{fmt_rp(pot)}</b>\n"
+        ("Bonus/lembur: ditahan sampai gajian\n" if ditahan else "")
+        + (f"Uang muka gaji : <b>-{fmt_rp(uang_muka)}</b>\n" if uang_muka else "")
+        + f"Potongan kasbon : <b>-{fmt_rp(pot)}</b>\n"
         f"<b>Diterima   : {fmt_rp(bersih)}</b>\n"
         f"{GARIS}\n"
         f"Sisa kasbon sekarang : <b>{fmt_rp(sisa_kasbon)}</b>\n"
@@ -4569,9 +4667,10 @@ def _kb_slip(emp_id: str, p: Dict[str, Any]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=baris)
 
 
-async def _render_slip(cb, emp_id: str, p: Dict[str, Any]) -> None:
+async def _render_slip(cb, emp_id: str, p: Dict[str, Any],
+                       periode: Optional[Dict[str, Any]] = None) -> None:
     emp = db.get_employee_by_id(emp_id) or {}
-    per = db.periode_gaji(emp)
+    per = periode or db.periode_gaji(emp)
     await _render(cb, _teks_slip(emp, per, p), _kb_slip(emp_id, p))
 
 
@@ -4634,6 +4733,15 @@ async def cb_slip_list(cb: CallbackQuery) -> None:
     for e in emps:
         _sync_gaji_slip_draft(e["emp_id"], e)
         per = db.periode_gaji(e)
+        try:
+            tempo_tgl = datetime.strptime(
+                str(per["jatuh_tempo"])[:10], "%Y-%m-%d").date()
+            hari = (int(per["hari_lebih_awal"]) if per.get("hari_lebih_awal") is not None
+                    else (tempo_tgl - db.now_wib().date()).days)
+        except Exception:  # noqa: BLE001
+            hari = 0
+        info_hari = (f"{hari} hari lagi" if hari >= 0 else f"lewat {abs(hari)} hari")
+        w = f"{per['jatuh_tempo']} ({info_hari})"
         slip = db.slip_aktif(e["emp_id"], per["label"])
         if slip:
             st = slip["accept_status"]
@@ -4641,18 +4749,18 @@ async def cb_slip_list(cb: CallbackQuery) -> None:
             n_draft += st == "draft"
             n_tunggu += st == "pending"
             label = f"{tanda} {e['full_name']}"
-            w = " / ".join(per["keterangan"].split()[-2:])
         elif db.slip_lunas(e["emp_id"], per["label"]):
-            label, w = f"✅ {e['full_name']}", ""
+            label = f"✅ {e['full_name']}"
             n_lunas += 1
         else:
             tempo = per["sudah_waktunya"]
             n_tempo += tempo
             label = f"{'🔔' if tempo else '•'} {e['full_name']}"
-            w = "siap digaji" if tempo else per["keterangan"]
         rows.append([InlineKeyboardButton(
             text=f"{label} — {w}"[:60] if w else label[:60],
             callback_data=f"slip2:buka:{e['emp_id']}")])
+        # Penyerahan lebih awal TIDAK tampil di daftar: tempatnya di dalam slip
+        # (klik karyawan -> print amplop -> Serahkan Gaji Lebih Awal).
     rows.append([
         InlineKeyboardButton(text="📜 Riwayat Gaji", callback_data="gaji:riwayat_admin"),
         InlineKeyboardButton(text="🔄 Segarkan Semua", callback_data="slip2:segarkan"),
@@ -4661,7 +4769,7 @@ async def cb_slip_list(cb: CallbackQuery) -> None:
     rows.append([InlineKeyboardButton(text="⬅️ Panel Admin", callback_data="admin:home")])
     await _render(
         cb,
-        "<b>💸 Penggajian</b>\n"
+        "<b>💰 GAJI</b>\n"
         f"{GARIS}\n"
         f"📝 Draf        : {n_draft}\n"
         f"⏳ Menunggu    : {n_tunggu}\n"
@@ -4671,6 +4779,190 @@ async def cb_slip_list(cb: CallbackQuery) -> None:
         "Pilih karyawan. Di dalamnya: atur potongan, print slip, serahkan.",
         InlineKeyboardMarkup(inline_keyboard=rows),
     )
+
+
+@router.callback_query(F.data.startswith("slip2:awal:"))
+async def cb_slip_awal(cb: CallbackQuery, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(cb):
+        return
+    await state.clear()
+    emp_id = cb.data.split(":")[2]
+    emp = db.get_employee_by_id(emp_id)
+    if not emp:
+        await cb.answer("Karyawan tidak ditemukan.", show_alert=True)
+        return
+    per = db.periode_serah_awal(emp)
+    hari = int(per.get("hari_lebih_awal") or 0)
+    boleh = bool(per.get("boleh_bonus"))
+    gaji = int(emp.get("base_salary") or 0)
+    mulai, selesai = db.rentang_kerja(per)
+    bonus = db.bonus_rentang(emp_id, mulai, selesai)
+    lembur = db.lembur_rentang(emp_id, mulai, selesai)
+    uang = db.total_gaji_muka(emp_id, per["label"])
+    tempo_tgl = datetime.strptime(per["jatuh_tempo"], "%Y-%m-%d").strftime("%d-%m-%Y")
+    sekarang = db.now_wib().strftime("%Y-%m-%d")
+    if hari > 0:
+        status_waktu = f"{sekarang} — {hari} hari lebih awal"
+    elif hari == 0:
+        status_waktu = f"{sekarang} — sesuai jadwal"
+    else:
+        status_waktu = f"{sekarang} — lewat {abs(hari)} hari"
+    if boleh:
+        bonus_txt = fmt_rp(bonus)
+        lembur_txt = fmt_rp(lembur)
+    else:
+        bonus_txt = f"ditahan (dibayar pada gajian {tempo_tgl})"
+        lembur_txt = "ditahan"
+    teks = (
+        "<b>📨 Serahkan Gaji Lebih Awal?</b>\n"
+        f"Karyawan : {emp['full_name']}\n"
+        f"Jadwal   : {per['keterangan']} (periode {per['label']}, "
+        f"jatuh tempo {per['jatuh_tempo']})\n"
+        f"Rentang kerja : {mulai} s/d {selesai}\n"
+        f"Sekarang : {status_waktu}\n"
+        f"Gaji pokok : {fmt_rp(gaji)}\n"
+        f"Bonus      : {bonus_txt}\n"
+        f"Lembur     : {lembur_txt}\n"
+        f"Uang muka  : {fmt_rp(uang)}\n"
+        "Catatan: karyawan minta dipercepat; bukan gaji bulan depan."
+    )
+    await _render(cb, teks, InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"💵 Serahkan Penuh ({fmt_rp(gaji)})",
+                              callback_data=f"slip2:awal_penuh:{emp_id}")],
+        [InlineKeyboardButton(text="✍️ Sebagian — Ketik Nominal",
+                              callback_data=f"slip2:awal_sebagian:{emp_id}")],
+        [InlineKeyboardButton(text="⬅️ Daftar Slip", callback_data="admin:slip_list")],
+    ]))
+
+
+@router.callback_query(F.data.startswith("slip2:awal_penuh:"))
+async def cb_slip_awal_penuh(cb: CallbackQuery, state: FSMContext) -> None:
+    adm = await _get_admin_or_notify(cb)
+    if not adm:
+        return
+    await state.clear()
+    emp_id = cb.data.split(":")[2]
+    emp = db.get_employee_by_id(emp_id)
+    if not emp:
+        await cb.answer("Karyawan tidak ditemukan.", show_alert=True)
+        return
+    per = db.periode_serah_awal(emp)
+    ok, msg, p = db.pastikan_slip(emp_id, admin_emp_id=adm.get("emp_id", ""),
+                                  periode=per)
+    if not ok:
+        await cb.answer(msg[:190], show_alert=True)
+        return
+    await cb.answer(msg[:190])
+    await _render_slip(cb, emp_id, p, per)
+
+
+@router.callback_query(F.data.startswith("slip2:awal_sebagian:"))
+async def cb_slip_awal_sebagian(cb: CallbackQuery, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(cb):
+        return
+    emp_id = cb.data.split(":")[2]
+    emp = db.get_employee_by_id(emp_id)
+    if not emp:
+        await cb.answer("Karyawan tidak ditemukan.", show_alert=True)
+        return
+    per = db.periode_serah_awal(emp)
+    await state.update_data(gaji_muka_emp=emp_id, gaji_muka_per=per)
+    await state.set_state(AdminStates.waiting_gaji_muka)
+    gaji = int(emp.get("base_salary") or 0)
+    uang = db.total_gaji_muka(emp_id, per["label"])
+    sisa = max(0, gaji - uang)
+    await _render(
+        cb,
+        "<b>✍️ Uang Muka Gaji — Sebagian</b>\n"
+        f"{GARIS}\n"
+        f"Karyawan : <b>{emp['full_name']}</b>\n"
+        f"Periode  : <code>{per['label']}</code> "
+        f"(jatuh tempo {per['jatuh_tempo']})\n"
+        f"Gaji pokok : <b>{fmt_rp(gaji)}</b>\n"
+        f"Uang muka sudah ada : <b>{fmt_rp(uang)}</b>\n"
+        f"Sisa yang bisa diajukan : <b>{fmt_rp(sisa)}</b>\n\n"
+        "Ketik nominal yang diserahkan sekarang (angka saja):",
+        kb_input(f"slip2:awal:{emp_id}"),
+    )
+
+
+@router.message(AdminStates.waiting_gaji_muka)
+async def msg_gaji_muka(message: Message, state: FSMContext) -> None:
+    adm = await _get_admin_or_notify(message)
+    if not adm:
+        await state.clear()
+        return
+    data = await state.get_data()
+    emp_id = data.get("gaji_muka_emp")
+    per = data.get("gaji_muka_per") or {}
+    teks = (message.text or "").strip()
+    if not emp_id:
+        await state.clear()
+        await message.answer("Sesi berakhir, buka slip lagi.",
+                             reply_markup=kb_back("admin:slip_list"))
+        return
+    emp = db.get_employee_by_id(emp_id)
+    if not emp:
+        await state.clear()
+        await message.answer("Karyawan tidak ditemukan.",
+                             reply_markup=kb_back("admin:slip_list"))
+        return
+    if not teks.isdigit():
+        await message.answer("Masukkan angka saja (tanpa titik/koma):",
+                             reply_markup=kb_input(f"slip2:awal:{emp_id}"))
+        return
+    nominal = int(teks)
+    gaji = int(emp.get("base_salary") or 0)
+    if nominal < 1 or nominal > gaji:
+        await message.answer(
+            f"Nominal harus antara Rp 1 dan {fmt_rp(gaji)}.",
+            reply_markup=kb_input(f"slip2:awal:{emp_id}"))
+        return
+    if not per:
+        per = db.periode_serah_awal(emp)
+    label = per.get("label") or db.periode_serah_awal(emp)["label"]
+    ok, msg, row = db.catat_gaji_muka(
+        emp_id, nominal, period_label=label, admin_emp_id=adm.get("emp_id", ""))
+    if not ok:
+        await state.clear()
+        await message.answer(msg, reply_markup=kb_back("admin:slip_list"),
+                             parse_mode="HTML")
+        return
+    total = db.total_gaji_muka(emp_id, label)
+    sisa = max(0, gaji - total)
+    tempo_txt = datetime.strptime(per["jatuh_tempo"], "%Y-%m-%d").strftime("%d-%m-%Y")
+    dm_ok = False
+    tg = emp.get("telegram_id")
+    if tg:
+        try:
+            await message.bot.send_message(
+                int(tg),
+                f"💵 Uang Muka Gaji — {emp['full_name']}\n"
+                f"Nominal : {fmt_rp(nominal)}\n"
+                f"Periode : {label} (jatuh tempo {tempo_txt})\n"
+                f"Sisa yang dibayar pada gajian: {fmt_rp(sisa)}\n"
+                "Catatan: ini uang muka gaji, bukan kasbon. "
+                "Akan dipotong otomatis saat gajian.",
+            )
+            dm_ok = True
+        except Exception:  # noqa: BLE001
+            dm_ok = False
+    await state.clear()
+    catatan = ("" if dm_ok else
+               "\n\n<i>⚠️ DM ke karyawan gagal — sampaikan manual.</i>")
+    await message.answer(
+        "✅ <b>Uang muka gaji dicatat</b>\n"
+        f"{GARIS}\n"
+        f"Karyawan : <b>{emp['full_name']}</b>\n"
+        f"Nominal  : <b>{fmt_rp(nominal)}</b>\n"
+        f"Periode  : <code>{label}</code>\n"
+        f"Total uang muka : <b>{fmt_rp(total)}</b>\n"
+        f"Sisa dibayar saat gajian : <b>{fmt_rp(sisa)}</b>\n"
+        "Bukan kasbon — tidak masuk menu kasbon." + catatan,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="📋 Daftar Slip",
+                                  callback_data="admin:slip_list")]]),
+        parse_mode="HTML")
 
 
 @router.callback_query(F.data == "slip2:estimasi_pilih")
@@ -4730,6 +5022,28 @@ async def _tampil_estimasi(cb: CallbackQuery, emp: dict, emp_id: str,
         [InlineKeyboardButton(text="📜 Riwayat Gaji", callback_data="gaji:riwayat_admin"),
          InlineKeyboardButton(text="⬅️ Daftar", callback_data="admin:slip_list")],
     ])
+    # Penyerahan gaji: tombol tampil bila belum LUNAS dan sudah masuk jendela
+    # (<= 5 hari sebelum jatuh tempo, termasuk yang sudah lewat).
+    try:
+        per_awal = db.periode_gaji(emp)
+        label = per_awal.get("label")
+        lunas = db.slip_lunas(emp_id, label)
+        jendela = db.jendela_serah(per_awal)
+        tempo = datetime.strptime(per_awal["jatuh_tempo"], "%Y-%m-%d").date()
+        selisih = int(jendela["hari"])
+        tempo_txt = tempo.strftime("%d-%m-%Y")
+        info_hari = (f"{selisih} hari lagi" if selisih >= 0
+                     else f"lewat {abs(selisih)} hari")
+        if jendela["boleh"] and not lunas:
+            kb = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(
+                    text=f"📨 Serahkan Gaji — {label} (tempo {tempo_txt}, {info_hari})",
+                    callback_data=f"slip2:awal:{emp_id}")]] + kb.inline_keyboard)
+        elif not lunas and not jendela["boleh"]:
+            teks += (f"\n\nPenyerahan dibuka mulai {jendela['buka_pada']} "
+                     f"(5 hari sebelum jatuh tempo {per_awal['jatuh_tempo']})")
+    except Exception:  # noqa: BLE001 - jangan ganggu tampilan slip normal
+        pass
     if cetak:
         catatan = (f"ESTIMASI per {today} — angka berubah mengikuti absen terbaru.")
         try:
@@ -4829,13 +5143,18 @@ async def cb_slip_cetak(cb: CallbackQuery) -> None:
         with db.get_conn() as conn:
             p = dict(conn.execute("SELECT * FROM payrolls WHERE id = ?", (pid,)).fetchone())
     emp = db.get_employee_by_id(p["emp_id"]) or {}
+    per_cetak = db.periode_gaji(emp) if emp else {}
+    r_mulai = r_selesai = None
+    if (str(emp.get("salary_type") or "").lower() == "bulanan"
+            and per_cetak.get("label") == p["period_label"]):
+        r_mulai, r_selesai = db.rentang_kerja(per_cetak)
     try:
         path = slip_pdf.buat_slip(
             emp, int(p["base_salary"]), int(p["total_bonus"]), int(p["total_kasbon"]),
             int(p["net_salary"]), p["period_label"], fmt,
             catatan="Absensi Samudra — Dokumen perhitungan gaji.",
             lembur=int(p["total_lembur"] or 0) if "total_lembur" in p else 0,
-            rincian_bonus=(db.rincian_bonus_slip(p)
+            rincian_bonus=(db.rincian_bonus_slip(p, r_mulai, r_selesai)
                            if hasattr(db, "rincian_bonus_slip") else None),
         )
     except Exception as exc:  # noqa: BLE001
@@ -5966,7 +6285,7 @@ def _kb_rank_bonus_statis(bulan: str) -> InlineKeyboardMarkup:
         tombol,
         [InlineKeyboardButton(text="⬅️ Bonus Berjalan", callback_data="rank:bonus")],
         [InlineKeyboardButton(text="⬅️ Peringkat", callback_data="admin:ranking")],
-        [InlineKeyboardButton(text="🏠 Menu Utama", callback_data="back:home")],
+        [InlineKeyboardButton(text="⬅️ Menu Absen", callback_data="back:home")],
     ])
 
 
@@ -6004,7 +6323,7 @@ def _kb_rank_bonus_menu() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="📊 Rentang", callback_data="rank:brg")],
         [
             InlineKeyboardButton(text="⬅️ Kembali", callback_data="admin:ranking"),
-            InlineKeyboardButton(text="🏠 Menu Utama", callback_data="back:home"),
+            InlineKeyboardButton(text="⬅️ Menu Absen", callback_data="back:home"),
         ],
     ])
 
@@ -6034,7 +6353,7 @@ def _kb_rank_bonus_berjalan() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
             InlineKeyboardButton(text="⬅️ Bonus Berjalan", callback_data="rank:bonus"),
-            InlineKeyboardButton(text="🏠 Menu Utama", callback_data="back:home"),
+            InlineKeyboardButton(text="⬅️ Menu Absen", callback_data="back:home"),
         ],
     ])
 
@@ -6065,7 +6384,7 @@ def _kb_rank_bonus_rentang() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="🔄 Ubah Rentang", callback_data="rank:brg")],
         [
             InlineKeyboardButton(text="⬅️ Bonus Berjalan", callback_data="rank:bonus"),
-            InlineKeyboardButton(text="🏠 Menu Utama", callback_data="back:home"),
+            InlineKeyboardButton(text="⬅️ Menu Absen", callback_data="back:home"),
         ],
     ])
 
@@ -7082,6 +7401,49 @@ def _teks_toko() -> str:
     return "\n".join(lines)
 
 
+def _sinkron_nama_toko(kode: str, nama: str, lama: str = "") -> None:
+    """Sebarkan nama toko ke semua tempat yang menampilkannya.
+
+    Nama toko hidup di empat tempat berbeda; bila hanya tabel shops yang
+    diperbarui, menu Sistem dan pantau cabang masih memakai nama lama.
+    Kode toko (TOKO1/TOKO2) TIDAK diubah karena sudah tercetak di riwayat
+    absen dan di config box.
+    """
+    kode = str(kode or "").upper()
+    nama = str(nama or "").strip()
+    if not kode or not nama:
+        return
+    # a) .sistem.json — pusat bila kode ini server, dan selalu cabang[kode]
+    try:
+        if kode == str(sistem.kode_pusat() or "").upper():
+            sistem.set_pusat(nama=nama)
+        sistem.set_cabang(kode, nama=nama)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[toko] sinkron .sistem.json gagal: {exc}", flush=True)
+    # b) server_daftar di app_state: label mesin = nama toko + keterangan mesin
+    try:
+        daftar = _srv_tambahan()
+        berubah = False
+        for d in daftar:
+            teks = str(d.get("nama") or "")
+            cocok = str(d.get("kode") or "").upper() == kode
+            if not cocok and lama and teks.startswith(str(lama)):
+                cocok = True
+            if not cocok:
+                continue
+            # pertahankan keterangan mesin dalam tanda kurung, ganti bagian depan
+            ket = ""
+            if "(" in teks:
+                ket = " " + teks[teks.index("("):].strip()
+            d["nama"] = (nama + ket).strip()
+            d["kode"] = kode
+            berubah = True
+        if berubah:
+            _srv_simpan(daftar)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[toko] sinkron server_daftar gagal: {exc}", flush=True)
+
+
 def _kb_toko() -> InlineKeyboardMarkup:
     rows = [[InlineKeyboardButton(text="➕ Tambah Toko", callback_data="toko:tambah")]]
     for t in db.list_shops(aktif_saja=False):
@@ -7147,13 +7509,39 @@ async def cb_toko_edit(cb: CallbackQuery, state: FSMContext) -> None:
         await cb.answer("Data toko tidak ditemukan.", show_alert=True)
         return
     await state.update_data(shop_code=kode, shop_name=t["shop_name"], agent_url=t["agent_url"])
-    await state.set_state(AdminStates.waiting_shop_url)
+    await state.set_state(AdminStates.waiting_edit_shop_name)
     await _render(
         cb,
-        f"<b>Ubah Toko — {t['shop_name']}</b> (<code>{kode}</code>)\n\n"
-        f"URL saat ini: <code>{t['agent_url']}</code>\n"
-        "Masukkan <b>URL baru</b>, atau ketik <code>-</code> untuk mempertahankan URL lama:",
+        f"<b>Ubah Toko</b> (<code>{kode}</code>)\n\n"
+        f"Nama sekarang: <b>{t['shop_name']}</b>\n"
+        "Masukkan <b>nama toko baru</b>, atau ketik <code>-</code> untuk mempertahankan nama lama:\n\n"
+        "<i>Nama inilah yang dilihat karyawan di menu absen dan di channel.</i>",
         kb_input("admin:toko"),
+    )
+
+
+@router.message(AdminStates.waiting_edit_shop_name)
+async def msg_edit_shop_name(message: Message, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(message):
+        await state.clear()
+        return
+    isi = (message.text or "").strip()
+    data = await state.get_data()
+    if isi and isi != "-":
+        if len(isi) < 2:
+            await message.answer("Nama toko terlalu pendek. Coba lagi:",
+                                 reply_markup=kb_input("admin:toko"))
+            return
+        await state.update_data(shop_name=isi)
+    await state.set_state(AdminStates.waiting_shop_url)
+    nama = (await state.get_data()).get("shop_name") or data.get("shop_name") or ""
+    url = (await state.get_data()).get("agent_url") or ""
+    await message.answer(
+        f"<b>Ubah Toko — {nama}</b>\n\n"
+        f"URL saat ini: <code>{url}</code>\n"
+        "Masukkan <b>URL baru</b>, atau ketik <code>-</code> untuk mempertahankan URL lama:",
+        reply_markup=kb_input("admin:toko"),
+        parse_mode="HTML",
     )
 
 
@@ -7194,7 +7582,10 @@ async def msg_shop_ip(message: Message, state: FSMContext) -> None:
         ip_ranges = lama.get("ip_ranges") or ""
     else:
         ip_ranges = isi.replace(" ", "")
-    db.save_shop(data["shop_code"], data.get("shop_name") or data["shop_code"], data["agent_url"], ip_ranges=ip_ranges)
+    nama = data.get("shop_name") or data["shop_code"]
+    lama = (db.get_shop(data["shop_code"]) or {}).get("shop_name") or ""
+    db.save_shop(data["shop_code"], nama, data["agent_url"], ip_ranges=ip_ranges)
+    _sinkron_nama_toko(data["shop_code"], nama, lama)
     await state.clear()
     await message.answer("Data toko berhasil disimpan.\n\n" + _teks_toko(), reply_markup=_kb_toko(), parse_mode="HTML")
 
@@ -7683,8 +8074,10 @@ def _kb_input_manual() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text=SUB_INPUT_MANUAL["kasbon"], callback_data="admin:kasbon"),
         ],
         [
+            InlineKeyboardButton(text="✅ Persetujuan", callback_data="admin:persetujuan"),
+        ],
+        [
             InlineKeyboardButton(text="⬅️ Panel Admin", callback_data="admin:home"),
-            InlineKeyboardButton(text="📈 Laporan", callback_data="admin:laporan"),
         ],
     ])
 
@@ -8708,6 +9101,28 @@ def _kb_aturan() -> InlineKeyboardMarkup:
     )
 
 
+@router.callback_query(F.data == "admin:setting")
+async def cb_admin_setting(cb: CallbackQuery) -> None:
+    """Menu Setting: aturan bonus, link absen (toko), dan masuk website."""
+    if not await _get_admin_or_notify(cb):
+        return
+    sedang_jalan = ""
+    await _render(
+        cb,
+        "<b>⚙️ Setting</b>\n"
+        f"{GARIS}\n"
+        "Pengaturan aplikasi & pintu keluar ke web.\n"
+        f"{sedang_jalan}\n\n"
+        "Pilih:",
+        InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="⚙️ Aturan Bonus", callback_data="admin:bonus_rules")],
+            [InlineKeyboardButton(text="🔗 Link Absen (Toko)", callback_data="admin:toko")],
+            [InlineKeyboardButton(text="🌐 Masuk Website", url=DASHBOARD_URL)],
+            [InlineKeyboardButton(text="⬅️ Panel Admin", callback_data="admin:home")],
+        ]),
+    )
+
+
 @router.callback_query(F.data == "admin:bonus_rules")
 async def cb_admin_bonus_rules(cb: CallbackQuery) -> None:
     if not await _get_admin_or_notify(cb):
@@ -8795,6 +9210,100 @@ async def msg_rule_value(message: Message, state: FSMContext) -> None:
     await state.clear()
     await message.answer("✅ Aturan diperbarui.\n\n" + _teks_aturan_bonus(),
                          reply_markup=_kb_aturan(), parse_mode="HTML")
+
+
+_EMOJI_GAJI = ["💸", "💰", "🧾", "🤑", "💵", "🎉", "📣"]
+
+
+def _siapa_gajian_tanggal(hari_tempo: str) -> list:
+    """Karyawan yang jatuh tempo gajiannya pada tanggal itu (belum lunas)."""
+    hasil = []
+    try:
+        emps = db.list_employees(include_inactive=False)
+    except Exception:  # noqa: BLE001
+        return hasil
+    for e in emps:
+        if e.get("role") == "admin":
+            continue
+        try:
+            per = db.periode_gaji(e)
+        except Exception:  # noqa: BLE001
+            continue
+        if per.get("jatuh_tempo") != hari_tempo:
+            continue
+        if db.slip_lunas(e["emp_id"], per["label"]):
+            continue
+        slip = db.slip_aktif(e["emp_id"], per["label"])
+        hasil.append({
+            "emp_id": e["emp_id"], "nama": e.get("full_name") or e["emp_id"],
+            "label": per["label"], "tempo": per["jatuh_tempo"],
+            "gaji": int(e.get("base_salary") or 0),
+            "status": (slip or {}).get("accept_status") or "belum ada slip",
+            "net": int((slip or {}).get("net_salary") or 0),
+        })
+    return hasil
+
+
+def _teks_pengingat_gajian(daftar: list, hari: str) -> str:
+    if not daftar:
+        return ""
+    d, m = hari[8:10], hari[5:7]
+    kepala = random.choice([
+        "🔔 <b>HARI INI GAJIAN</b> 🔔",
+        "💸 <b>Siap-siap Gajian Malam Ini!</b> 💸",
+        "📣 <b>Hari Ini Hari Gajian!</b> 📣",
+    ])
+    baris = []
+    for x in daftar:
+        nilai = x["net"] or x["gaji"]
+        baris.append(
+            f"{random.choice(_EMOJI_GAJI)} <b>{x['nama']}</b> — hari ini gajian\n"
+            f"    Periode {x['label']} · <b>{fmt_rp(nilai)}</b>\n"
+            f"    Status slip: {x['status']}"
+        )
+    ekor = random.choice([
+        "Segera siapkan uangnya ya, Bos! 🏃‍♂️💨",
+        "Jangan lupa print amplopnya juga ya 📄✨",
+        "Siapkan sebelum karyawan nanya 😄",
+        "Uangnya disiapkan, senyumnya juga 😁",
+    ])
+    return (f"{kepala}\n{GARIS}\n"
+            f"Tanggal : <code>{d}/{m}</code>\n"
+            f"Jumlah  : <b>{len(daftar)}</b> karyawan\n{GARIS}\n"
+            + "\n".join(baris)
+            + f"\n{GARIS}\n{ekor}")
+
+
+async def pengingat_gajian_loop(bot: Bot) -> None:
+    """Setiap hari 18:00 WIB: ingatkan admin siapa yang GAJIAN HARI INI.
+
+    Gaji diserahkan malam setelah pulang kerja (~21:00), jadi pengingatnya
+    untuk hari ini, bukan besok.
+    """
+    last_run = ""
+    while True:
+        await asyncio.sleep(20)
+        try:
+            now = db.now_wib()
+            if not (now.hour == 18 and now.minute < 2):
+                continue
+            hari_ini = now.strftime("%Y-%m-%d")
+            if last_run == hari_ini:
+                continue
+            last_run = hari_ini
+            daftar = _siapa_gajian_tanggal(hari_ini)
+            if not daftar:
+                print(f"[gajian] {hari_ini} 18:00 — tidak ada gajian hari ini", flush=True)
+                continue
+            teks = _teks_pengingat_gajian(daftar, hari_ini)
+            kb = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="💰 Buka Menu GAJI", callback_data="admin:slip_list")
+            ]])
+            n = await kirim_ke_admin(bot, teks, kb)
+            print(f"[gajian] pengingat {hari_ini}: {len(daftar)} karyawan, "
+                  f"terkirim ke {n} admin", flush=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[gajian] loop error: {exc}", flush=True)
 
 
 async def libur_rollover_loop(bot: Bot) -> None:
@@ -9030,10 +9539,11 @@ def _mon_ambang() -> dict:
 
 def _mon_nama_pusat(p: dict | None = None) -> str:
     p = p if p is not None else sistem.baca_pusat()
-    return str((p or {}).get("nama") or "Toko Pusat")
+    return str((p or {}).get("nama") or "Toko")
 
 
 def _mon_label_pusat(p: dict | None = None) -> str:
+    """Label mesin server ini: nama toko + penanda peran mesin (Pusat)."""
     nama = _mon_nama_pusat(p)
     return nama if "pusat" in nama.lower() else f"{nama} (Pusat)"
 
@@ -9095,7 +9605,7 @@ def _mon_ringkasan() -> str:
         cabang = sistem.baca_cabang()
     except Exception:  # noqa: BLE001
         cabang = {}
-    for kode, cfg in sorted(cabang.items()):
+    for kode, cfg in sorted(sistem.cabang_saja().items()):
         nama = str(cfg.get("nama") or kode)
         try:
             uji = sistem.uji_box(cfg)
@@ -9256,7 +9766,7 @@ async def cb_mon_cabang(cb: CallbackQuery, state: FSMContext) -> None:
     if not await _get_admin_or_notify(cb):
         return
     await state.clear()
-    daftar = sistem.baca_cabang()
+    daftar = sistem.cabang_saja()
     if not daftar:
         await _render(cb, "<b>🏪 Server Cabang</b>\n\n"
                           "<i>Belum ada cabang. Tambahkan lewat panel web "
@@ -9438,7 +9948,7 @@ async def cb_mon_net(cb: CallbackQuery, state: FSMContext) -> None:
     ip_rows = "".join(f"  {d.get('jenis', '-'):<10} <code>{d.get('ip')}</code>"
                       f" {'🟢' if d.get('aktif') else '⚪'}\n" for d in _ip_lokal())
     cabang_rows = ""
-    for kode, cfg in sorted(sistem.baca_cabang().items()):
+    for kode, cfg in sorted(sistem.cabang_saja().items()):
         ip = sistem.ip_efektif(cfg)
         hidup, ms = _ping(ip) if ip else (False, None)
         cabang_rows += (f"• {cfg.get('nama') or kode}: "
@@ -9466,7 +9976,7 @@ async def cb_mon_vpn(cb: CallbackQuery, state: FSMContext) -> None:
     await _jawab(cb, "Mengecek Tailscale…")
     status_n = _mon_tailscale_status(ringkas=False)
     rows = ""
-    for kode, cfg in sorted(sistem.baca_cabang().items()):
+    for kode, cfg in sorted(sistem.cabang_saja().items()):
         ip = str(cfg.get("tailscale_ip") or "").strip()
         nama = cfg.get("nama") or kode
         if not ip:
@@ -9699,6 +10209,7 @@ async def cb_generic_back(cb: CallbackQuery, state: FSMContext) -> None:
         "admin:pengeluaran": lambda: cb_admin_pengeluaran_alias(cb, state),
         "admin:bonus_rules": lambda: cb_admin_bonus_rules(cb),
         "admin:absen_manual": lambda: cb_absen_manual(cb, state),
+        "admin:jadwal": lambda: __import__("bot_jadwal").cb_jadwal(cb, state),
         "admin:lembur": lambda: cb_admin_lembur(cb, state),
         "admin:lembur_aturan": lambda: cb_lembur_aturan(cb),
         "admin:kasbon": lambda: cb_admin_kasbon(cb),

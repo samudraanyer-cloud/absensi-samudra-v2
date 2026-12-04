@@ -33,8 +33,8 @@ judul "Izin pantau dari server pusat"
 info "Box    : $(hostname)"
 info "Kunci  : ${KUNCI_PUSAT:0:40}…"
 
-if [ -z "$KUNCI_PUSAT" ] || [ "$KUNCI_PUSAT" = "__PUBKEY__" ] \
-   || ! printf '%s' "$KUNCI_PUSAT" | grep -qE '^(ssh-|ecdsa-)'; then
+if [ -z "$KUNCI_PUSAT" ] \
+   || ! printf '%s' "$KUNCI_PUSAT" | grep -qE '^(ssh-(ed25519|rsa)|ecdsa-)'; then
   gagal "Kunci publik pusat belum ada di dalam skrip."
   info "Unduh ulang skrip dari wizard pusat (Langkah 3 → Pantau box cabang),"
   info "atau jalankan: bash $0 \"ssh-ed25519 AAAA... admin@pusat\""
@@ -78,11 +78,12 @@ fi
 judul "3. Periksa hasil"
 JUMLAH="$(grep -c "$PENANDA" "$AUTH_KEYS" 2>/dev/null || echo 0)"
 info "Baris pantau di $AUTH_KEYS: $JUMLAH"
+TS=""
 if command -v tailscale >/dev/null 2>&1; then
   TS="$(tailscale ip -4 2>/dev/null | head -1)"
   [ -n "$TS" ] && info "IP Tailscale box ini: $TS" || info "Tailscale belum login (jalankan: tailscale up)"
 fi
-info "Uji dari pusat: ssh root@$(hostname) hostname  (atau tombol Uji SSH di wizard)"
+info "Uji dari pusat: ssh root@${TS:-IP-TAILSCALE-BOX} hostname  (atau tombol Uji SSH di wizard)"
 
 echo
 echo "${HIJAU}Selesai.${NOL} Server pusat sekarang bisa membaca kondisi box ini"

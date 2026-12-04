@@ -112,6 +112,18 @@ def _deteksi_tailscale() -> str:
     return ""
 
 
+def _nama_toko_pusat() -> str:
+    """Nama toko dari tabel shops untuk box server ini (fallback masuk akal)."""
+    try:
+        kode = str(kode_pusat() or "").upper()
+        for t in db.list_shops(aktif_saja=False):
+            if str(t.get("shop_code") or "").upper() == kode:
+                return str(t.get("shop_name") or kode)
+    except Exception:  # noqa: BLE001
+        pass
+    return "Toko"
+
+
 def kode_pusat() -> str:
     """Kode toko yang box-nya server ini (agent_url menunjuk IP host ini)."""
     import re as _re
@@ -153,7 +165,7 @@ def _deteksi_lan() -> str:
 # ------------------------------------------------------------------ skema
 def _pusat_bawaan() -> Dict[str, Any]:
     return {
-        "nama": os.getenv("NAMA_USAHA") or "Toko Pusat",
+        "nama": os.getenv("NAMA_USAHA") or _nama_toko_pusat(),
         "tailscale_ip": _deteksi_tailscale(),
         "lan_ip": _deteksi_lan(),
         "port": int(os.getenv("PORT") or 8000),
@@ -301,6 +313,27 @@ def baca_cabang() -> Dict[str, Dict[str, Any]]:
         entri["nama"] = entri.get("nama") or kode
         entri.setdefault("aktif", True)
         entri["_sumber"] = "json"
+        hasil[kode] = entri
+    return hasil
+
+
+def cabang_saja() -> Dict[str, Dict[str, Any]]:
+    """Cabang SUNGGUHAN saja.
+
+    Mengeluarkan dua hal yang bukan cabang:
+      * TEMPAT_LAIN  -> penanda absen dari jaringan tak dikenal
+      * kode server pusat (kode_pusat()) -> box yang menjalankan server ini
+    """
+    semua = baca_cabang()
+    try:
+        pusat = str(kode_pusat() or "").upper()
+    except Exception:  # noqa: BLE001
+        pusat = ""
+    hasil: Dict[str, Dict[str, Any]] = {}
+    for kode, entri in semua.items():
+        k = str(kode).upper()
+        if k == "TEMPAT_LAIN" or (pusat and k == pusat):
+            continue
         hasil[kode] = entri
     return hasil
 
@@ -461,7 +494,10 @@ def _parse_perintah(teks: str) -> Dict[str, Any]:
                  if _angka(disk_total) else 0.0,
                  "total": disk_total, "bebas": disk_bebas},
         "ip": ip_baris,
-        "layanan_aktif": (v.get("layanan") or "") == "active",
+        "layanan_aktif": (v.get("layanan") or "").strip() not in
+                         ("", "tidak", "inactive", "failed", "unknown",
+                          "activating", "deactivating"),
+        "layanan_nama": (v.get("layanan") or "").strip(),
         "waktu": v.get("waktu") or "",
         "sumber": "ssh",
     }

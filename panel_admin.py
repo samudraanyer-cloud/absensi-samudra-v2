@@ -196,18 +196,45 @@ def login_page(err: str = "") -> HTMLResponse:
 CSS = """<!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Panel Absensi</title>
-<link href="https://fonts.googleapis.com/css2?family=Quicksand:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box}
-body{font-family:Quicksand,system-ui,sans-serif;margin:0;background:#10151c;color:#e6edf3}
+body{font-family:"Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif;
+  margin:0;background:#10151c;color:#e6edf3}
 a{color:#7dd3c7;text-decoration:none}a:hover{text-decoration:underline}
-header{background:#161d26;border-bottom:1px solid #24303d;padding:12px 18px;display:flex;gap:14px;
+header{background:#161d26;border-bottom:1px solid #24303d;padding:10px 18px;display:flex;gap:12px;
  align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:9}
 .brand{font-weight:700;font-size:16px;color:#7dd3c7}
-nav{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
-nav a{padding:6px 11px;border-radius:8px;background:#1d2731;color:#c7d5e0;font-size:13px;font-weight:600}
-nav a.on{background:#0f766e;color:#fff}
+nav{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-left:auto}
+nav a{padding:6px 11px;border-radius:8px;background:#1d2731;color:#c7d5e0;font-size:13px;font-weight:600;
+  transition:background .14s,color .14s,border-color .14s}
+nav a:hover{text-decoration:none;background:#24303d;color:#e6edf3}
+nav a.on,nav a[aria-current="page"]{background:#0f766e;color:#fff}
 nav .sep{width:1px;background:#31404f;margin:2px 4px}
+/* ---- menu bergrup (Operasional / Data / Sistem) ---- */
+.nav-grup{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.nav-grup .judul{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:#8b9aa8;
+  font-weight:700;padding:0 4px}
+.nav-lain{position:relative}
+.nav-lain>summary{list-style:none;cursor:pointer;padding:6px 11px;border-radius:8px;background:#1d2731;
+  color:#c7d5e0;font-size:13px;font-weight:600;transition:background .14s,color .14s}
+.nav-lain>summary::-webkit-details-marker{display:none}
+.nav-lain>summary:hover{background:#24303d;color:#e6edf3}
+.nav-lain[open]>summary{background:#24303d;color:#fff}
+.nav-lain .isi{position:absolute;right:0;top:calc(100% + 6px);z-index:20;display:flex;flex-direction:column;
+  gap:4px;min-width:190px;padding:8px;background:#161d26;border:1px solid #24303d;border-radius:10px;
+  box-shadow:0 18px 40px -20px #000}
+.nav-lain .isi a{display:block;background:transparent;padding:7px 10px}
+.nav-lain .isi a:hover{background:#24303d;text-decoration:none}
+.nav-exit{color:#fecdd3!important;background:#2a1620!important}
+.nav-exit:hover{background:#3b0a17!important;color:#fff!important}
+.nav-pintas{display:flex;gap:6px;align-items:center;flex-wrap:wrap;flex:0 0 100%;
+  padding-bottom:8px;margin-bottom:2px;border-bottom:1px solid #31404f}
+@media(max-width:720px){.nav-pintas{flex-direction:column;align-items:stretch;width:100%;box-sizing:border-box}
+  .nav-pintas a{display:flex;justify-content:center;box-sizing:border-box}}
+.nav-toggle{display:none;align-items:center;gap:6px;background:#1d2731;color:#e6edf3;
+  border:1px solid #2c3a4a;border-radius:8px;padding:7px 12px;font-size:14px;font-weight:700;cursor:pointer}
+.nav-toggle::after{content:"☰"}
+:focus-visible{outline:2px solid #2dd4bf;outline-offset:2px}
 .kecil-tabel{font-size:12px}
 .kpi b.rp{font-size:17px}
 main{max-width:1150px;margin:auto;padding:18px}
@@ -239,10 +266,71 @@ pre{background:#0d1319;border:1px solid #24303d;border-radius:10px;padding:12px;
 .login input{margin:12px 0}.login button{width:100%}
 .bread{font-family:ui-monospace,monospace;font-size:13px;margin-bottom:10px}
 .tag{font-size:11px;background:#1d2731;color:#9fb0c0;border-radius:6px;padding:1px 6px}
+/* ---------- UI ramah awam: chip status, penjelas, kartu ---------- */
+.chip{display:inline-flex;align-items:center;gap:9px;padding:10px 14px;border-radius:12px;
+  border:1px solid #2c3a4a;background:#1d2731;font-size:13px;font-weight:700;color:#e6edf3;
+  line-height:1.35}
+.chip .chip-ikon{font-size:16px;line-height:1}
+.chip.ok{border-color:rgba(74,222,128,.45);background:rgba(74,222,128,.09);color:#bbf7d0}
+.chip.warn{border-color:rgba(251,191,36,.45);background:rgba(251,191,36,.09);color:#fde68a}
+.chip.bad{border-color:rgba(248,113,113,.45);background:rgba(248,113,113,.09);color:#fecaca}
+.bantu{display:block;font-size:11.5px;color:#8b9aa8;font-weight:400;margin-top:2px}
+.tombol-utama{background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff}
+.ringkasan-status{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.ringkasan-status .chip{flex:1 1 200px}
+.cabang-kartu h3{margin:0;font-size:16px;color:#e6edf3}
+.cabang-kepala{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  align-items:flex-start;margin-bottom:10px}
+.cabang-info{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px}
+.lipat-ubah{border:0;background:transparent;margin:14px 0 0;padding:0;display:block}
+.lipat-ubah>summary{display:inline-flex;padding:8px 12px;border-radius:9px;background:#24303d;
+  color:#c7d5e0;font-size:12.5px;font-weight:700;list-style:none;cursor:pointer;padding:8px 12px}
+.lipat-ubah>summary::-webkit-details-marker{display:none}
+.lipat-ubah>summary:hover{background:#31404f;color:#fff}
+.lipat-ubah[open]>summary{background:#0f766e;color:#fff}
+.lipat-ubah .isi-ubah{margin-top:12px;padding-top:12px;border-top:1px dashed #2c3a4a}
+details>summary{cursor:pointer;font-weight:700;padding:10px 0}
+details .isi-details{padding:4px 0 10px}
+.arsip-daftar{display:grid;gap:6px;margin:4px 0 2px}
+.arsip-baris{display:flex;gap:9px;align-items:center;flex-wrap:wrap;padding:9px 12px;
+  border:1px solid #24303d;border-radius:10px;background:#12202f;font-size:12.5px}
+.arsip-ikon{flex:0 0 auto}
+.arsip-nama{flex:1 1 160px;min-width:0;font-weight:700;color:#e6edf3;word-break:break-all}
+.arsip-meta{color:#8b9aa8;white-space:nowrap}
+.eyebrow{margin:0 0 4px;font-size:11px;font-weight:700;letter-spacing:.14em;
+  text-transform:uppercase;color:#7dd3c7}
+@media(max-width:760px){
+  header{flex-wrap:nowrap;gap:8px}
+  .sub-brand{display:none}
+  .brand{flex:1 1 auto}
+  header>.pill,.nav-toggle{margin-left:auto}
+  .nav-toggle{display:inline-flex}
+  header[data-buka="0"] > nav{display:none}
+  header[data-buka="1"] > nav{display:flex}
+  header > nav{position:fixed;top:56px;left:0;right:0;bottom:0;z-index:30;margin:0;
+    width:100%;flex-direction:column;flex-wrap:nowrap;justify-content:flex-start;
+    align-items:stretch;gap:8px;padding:14px 16px 30px;
+    overflow:auto;background:#10151c;border-top:1px solid #24303d}
+  header > nav .nav-grup,header > nav .nav-lain{flex:0 0 auto;width:100%;box-sizing:border-box}
+  header > nav .nav-grup{flex-direction:column;align-items:stretch;gap:6px}
+  header > nav .nav-grup .judul{padding:6px 2px 2px}
+  header > nav a,header > nav .nav-lain>summary{flex:0 0 auto;width:100%;box-sizing:border-box;
+    padding:11px 12px;font-size:14px}
+  header > nav .nav-lain .isi{position:static;min-width:0;box-shadow:none;border:0;
+    padding:2px 0 2px 12px;background:transparent}
+  header > nav .nav-exit{flex:0 0 auto;width:100%;box-sizing:border-box;justify-content:center;
+    border-top:1px solid #24303d;padding-top:12px;margin-top:8px}
+}
+@media(prefers-reduced-motion:reduce){
+  *{transition:none!important;animation:none!important;scroll-behavior:auto!important}
+}
 </style></head><body>"""
 
 
-T1_NAV = [("/", "🏠 Ringkasan", "dashboard"), ("/db", "🗄️ Database", "database"),
+T1_NAV = [("/", "🏠 Ringkasan", "panelhome"), ("/jadwal", "📋 Jadwal Tugas", "jadwal"),
+           ("/notice", "📣 Notice & Tugas", "notice"),
+           ("/riwayat", "🗂️ Riwayat Channel", "riwayat"),
+           ("/db", "🗄️ Database", "database"),
            ("/berkas", "📁 Berkas", "berkas"), ("/menu", "🤖 Menu Bot", "menubot"),
            ("/log", "📜 Log", "log"), ("/backup", "💾 Backup", "backup"),
            ("/sistem", "🖥️ Sistem", "sistem"),
@@ -263,7 +351,8 @@ KUNCI_HALAMAN = {
     "Sistem": "sistem", "Diagnosa": "diagnosa",
     "Karyawan": "karyawan", "Absensi": "absensi", "Gaji": "gaji", "Bonus": "bonus",
     "Kasbon": "kasbon", "Libur": "libur", "Peringkat": "peringkat",
-    "Pengaturan": "pengaturan",
+    "Pengaturan": "pengaturan", "Jadwal Tugas": "jadwal",
+    "Notice & Tugas": "notice",
 }
 
 
@@ -277,36 +366,110 @@ def U(jalur: str) -> str:
     return (BASE_URL + jalur) if BASE_URL else jalur
 
 
+def _aktif_dari_path_jalur(jalur: str) -> str:
+    """Kunci aktif dihitung dari string path (bukan Request)."""
+    jalur = jalur or "/"
+    if BASE_URL and jalur.startswith(BASE_URL):
+        jalur = jalur[len(BASE_URL):] or "/"
+    if jalur in ("", "/", "/panel/"):
+        return "panelhome"
+    cocok = ""
+    for u, _t, k in list(T1_NAV) + list(T2_NAV):
+        if u != "/" and (jalur == u or jalur.startswith(u + "/")):
+            if len(u) > len(cocok):
+                cocok = u
+    if cocok:
+        return next(k for u, _t, k in list(T1_NAV) + list(T2_NAV) if u == cocok)
+    return jalur.strip("/").split("/")[0]
+
+
+def _aktif_dari_path(request: Request) -> str:
+    """Wrapper: hitung kunci aktif dari request.url.path."""
+    return _aktif_dari_path_jalur(request.url.path)
+
+
+def _normal_aktif(aktif: str, request: Request) -> str:
+    """Normalisasi argumen aktif menjadi kunci halaman kanonik."""
+    if not aktif:
+        return _aktif_dari_path(request)
+    if aktif.startswith("/"):
+        return _aktif_dari_path_jalur(aktif)
+    return KUNCI_HALAMAN.get(aktif, aktif.lstrip("/"))
+
+
+# Grup menu: (kunci, judul grup, [(dari T1/T2, kunci), ...]). Maks 6 link utama
+# per grup; sisanya masuk sub-menu "Lainnya".
+_GRUP_MENU = [
+    ("Operasional", ["panelhome", "absensi", "libur", "jadwal", "notice", "riwayat"]),
+    ("Data", ["karyawan", "gaji", "bonus", "kasbon", "peringkat"]),
+    ("Sistem", ["sistem", "pengaturan", "diagnosa", "menubot", "log", "backup",
+                "berkas", "database"]),
+]
+_MAKS_UTAMA = 6
+# Isi kunci "panelhome" menaut ke "/" (beranda panel). "Dashboard" (/dashboard,
+# halaman absensi di luar panel) adalah entri terpisah, bukan lewat peta ini.
+_TAUTAN_KHUSUS = {"panelhome": ("/", "🏠 Ringkasan")}
+# Entri tambahan per grup, mis. Dashboard pada grup Sistem. Ditambahkan
+# langsung ke daftar grup agar tidak menimpa kunci lain di _TAUTAN_KHUSUS.
+_ENTRI_EKSTRA = {"Sistem": [("/dashboard", "📊 Dashboard", "dashboard")]}
+
+
+def _tautan_panel(daftar: list, aktif: str, judul_lain: str = "⋯ Lainnya") -> str:
+    peta = {k: (u, t) for u, t, k in list(T1_NAV) + list(T2_NAV)}
+    peta.update(_TAUTAN_KHUSUS)
+    blok = []
+    for judul, kunci in _GRUP_MENU:
+        item = [(peta[k][0], peta[k][1], k) for k in kunci if k in peta]
+        item += list(_ENTRI_EKSTRA.get(judul, []))
+        utama, sisa = item[:_MAKS_UTAMA], item[_MAKS_UTAMA:]
+        def pa(lu):
+            u, t, k = lu
+            cur = ' aria-current="page"' if k == aktif else ""
+            return f'<a class="{"on" if k == aktif else ""}" href="{U(u)}"{cur}>{esc(t)}</a>'
+        isi = "".join(pa(x) for x in utama)
+        if sisa:
+            isi += (f'<details class="nav-lain"><summary>{judul_lain}</summary>'
+                    f'<div class="isi">{"".join(pa(x) for x in sisa)}</div></details>')
+        blok.append(f'<div class="nav-grup"><span class="judul">{judul}</span>{isi}</div>')
+    return "".join(blok)
+
+
 def nav(aktif: str, request: Request) -> str:
-    def tautan(items: list) -> str:
-        return "".join(
-            f'<a class="{"on" if k == aktif else ""}" href="{U(u)}">{esc(t)}</a>'
-            for u, t, k in items)
-    # baris 1: sistem + kembali ke dashboard; baris 2: data
-    links = (tautan(T1_NAV)
-             + f'<a href="{U("/dashboard")}" title="Dashboard absensi">📊 Dashboard</a>'
-             + '<span class="sep"></span>' + tautan(T2_NAV))
+    aktif = _normal_aktif(aktif, request)
     mode = ('<span class="pill p-warn" title="READ_ONLY=1 di .env panel">BACA-SAJA</span>'
             if READ_ONLY else "")
-    return (f'<header><span class="brand">🧰 Panel Absensi</span>{mode}'
-            f'<span class="muted kecil">{esc(SERVICE)} · {esc(DB_PATH)}</span>'
-            f'<nav>{links}<a href="{U("/keluar")}">🚪 Keluar</a></nav></header>')
+    grup = _tautan_panel([], aktif)
+    def _pintas(jalur: str, teks: str, kunci: str) -> str:
+        """Pintasan LINTAS halaman (di luar panel): path dipakai apa adanya,
+        TIDAK diberi prefix /panel seperti U()."""
+        cur = ' aria-current="page"' if kunci == aktif else ""
+        kelas = ' class="on"' if kunci == aktif else ""
+        return f'<a{kelas} href="{jalur}"{cur}>{teks}</a>'
+    pintas = ('<div class="nav-pintas">'
+              + _pintas("/dashboard", "🏠 Home", "dashboard")
+              + _pintas("/setup/pengaturan", "⚙️ Setting", "pengaturan")
+              + _pintas("/sistem", "🖥️ Sistem", "sistem")
+              + '</div>')
+    js = ("var h=document.currentScript.closest('header');"
+          "var b=h.querySelector('.nav-toggle');"
+          "h.setAttribute('data-buka','0');"
+          "b.onclick=function(){var o=h.getAttribute('data-buka')==='1';"
+          "h.setAttribute('data-buka',o?'0':'1');b.setAttribute('aria-expanded',o?'false':'true')};"
+          "h.querySelector('nav').addEventListener('click',function(e){"
+          "if(e.target.closest('a')){h.setAttribute('data-buka','0');"
+          "b.setAttribute('aria-expanded','false')}})")
+    return (f'<header data-buka="0"><span class="brand">🧰 Panel Absensi</span>{mode}'
+            f'<span class="muted kecil sub-brand">{esc(SERVICE)} · {esc(DB_PATH)}</span>'
+            f'<button type="button" class="nav-toggle" aria-label="Buka menu" '
+            f'aria-expanded="false"><span>Menu</span></button>'
+            f'<nav aria-label="Navigasi panel">{pintas}{grup}'
+            f'<a class="nav-exit" href="{U("/keluar")}">🚪 Keluar</a></nav>'
+            f'<script>{js}</script></header>')
 
 
 def page(request: Request, aktif: str, judul: str, isi: str) -> HTMLResponse:
-    aktif = KUNCI_HALAMAN.get(aktif, aktif)
-    if aktif == "sistem":
-        # Halaman Sistem tampil mandiri: panel teknis tidak lagi dipakai, jadi
-        # navigasinya hanya Ringkasan, Sistem, Setting, Dashboard.
-        links = ('<a href="/dashboard">🏠 Ringkasan</a>'
-                 '<a class="on" href="/sistem">🖥️ Sistem</a>'
-                 '<a href="/setup">🧭 Setting</a>'
-                 '<a href="/dashboard/keluar">🚪 Keluar</a>')
-        kepala = (f'<header><span class="brand">🖥️ Sistem</span>'
-                  f'<span class="muted kecil">{esc(SERVICE)} · {esc(str(DB_PATH))}</span>'
-                  f'<nav>{links}</nav></header>')
-        return HTMLResponse(CSS + kepala +
-                            f"<main><h1>{esc(judul)}</h1>{isi}</main></body></html>")
+    aktif = _normal_aktif(aktif, request)
+    # Semua halaman (termasuk /sistem) memakai nav panel yang sama agar konsisten.
     return HTMLResponse(CSS + nav(aktif, request) + f"<main><h1>{esc(judul)}</h1>{isi}</main></body></html>")
 
 
@@ -350,7 +513,7 @@ async def masuk_post(request: Request, token: str = Form(""), sandi: str = Form(
         return login_page("Sandi salah")
     tok = secrets.token_urlsafe(24)
     SESI[tok] = time.time() + 8 * 3600
-    r = RedirectResponse(U("/panel/"), status_code=303)
+    r = RedirectResponse(U("/"), status_code=303)  # "/" + prefix /panel = /panel/
     r.set_cookie(COOKIE, tok, httponly=True, samesite="lax", max_age=8 * 3600)
     return r
 
@@ -1051,13 +1214,14 @@ async def gaji(request: Request, emp: str = "", bulan: str = ""):
         par.append(emp)
     rows = tabel_sql(
         "SELECT p.id, p.emp_id, e.full_name, p.period_label, p.salary_type, p.base_salary,"
-        " p.total_bonus, p.total_kasbon, p.net_salary, p.paid_by, p.paid_at, p.accept_status"
+        " p.total_bonus, p.total_kasbon, p.total_gaji_muka, p.net_salary, p.paid_by,"
+        " p.paid_at, p.accept_status"
         " FROM payrolls p LEFT JOIN employees e ON e.emp_id = p.emp_id"
         f" WHERE {' AND '.join(where)} ORDER BY p.paid_at DESC LIMIT 300", tuple(par))
-    total = sum(int(x[8] or 0) for x in rows)
+    total = sum(int(x[9] or 0) for x in rows)
     bonus = sum(int(x[6] or 0) for x in rows)
     kasbon = sum(int(x[7] or 0) for x in rows)
-    nunggu = sum(1 for x in rows if (x[11] or "") == "pending")
+    nunggu = sum(1 for x in rows if (x[12] or "") == "pending")
     kartu = "".join([
         kpi("Slip gaji", str(len(rows)), f"bulan {bulan}"),
         kpi("Total dibayar", rp(total), "net semua slip"),
@@ -1069,10 +1233,11 @@ async def gaji(request: Request, emp: str = "", bulan: str = ""):
         f"<tr><td class='kecil muted'>#{esc(x[0])}</td><td class='kecil'><b>{esc(x[2] or x[1])}</b></td>"
         f"<td class='kecil'>{esc(x[3])}</td><td class='kecil'>{esc(x[4])}</td>"
         f"<td class='kecil'>{esc(rp(x[5]))}</td><td class='kecil'>{esc(rp(x[6]))}</td>"
-        f"<td class='kecil'>{esc(rp(x[7]))}</td><td class='kecil'><b>{esc(rp(x[8]))}</b></td>"
-        f"<td class='kecil muted'>{esc(x[9] or '–')}</td><td class='kecil muted'>{esc(x[10])}</td>"
-        f"<td class='kecil'><span class='pill {'p-ok' if (x[11] or '') == 'accepted' else 'p-warn'}'>"
-        f"{esc(x[11] or '–')}</span></td></tr>" for x in rows)
+        f"<td class='kecil'>{esc(rp(x[7]))}</td><td class='kecil'>{esc(rp(x[8]))}</td>"
+        f"<td class='kecil'><b>{esc(rp(x[9]))}</b></td>"
+        f"<td class='kecil muted'>{esc(x[10] or '–')}</td><td class='kecil muted'>{esc(x[11])}</td>"
+        f"<td class='kecil'><span class='pill {'p-ok' if (x[12] or '') == 'accepted' else 'p-warn'}'>"
+        f"{esc(x[12] or '–')}</span></td></tr>" for x in rows)
     opsi = "".join(f'<option value="{esc(s["emp_id"])}" {"selected" if s["emp_id"] == emp else ""}>'
                    f'{esc(s["emp_id"])} · {esc(s["full_name"])}</option>' for s in staf())
     isi = f"""<div class="grid">{kartu}</div>
@@ -1083,9 +1248,9 @@ async def gaji(request: Request, emp: str = "", bulan: str = ""):
       <span class="muted kecil">difilter dari tanggal dibayar (paid_at)</span>
     </form></div>
     <div style="overflow:auto"><table><thead><tr><th>#</th><th>Karyawan</th><th>Periode</th>
-      <th>Tipe</th><th>Gaji pokok</th><th>Bonus</th><th>Kasbon</th><th>Net</th>
+      <th>Tipe</th><th>Gaji pokok</th><th>Bonus</th><th>Kasbon</th><th>Uang muka</th><th>Net</th>
       <th>Dibayar oleh</th><th>Tanggal</th><th>Konfirmasi</th></tr></thead>
-      <tbody>{baris or '<tr><td colspan=11 class=muted>belum ada penggajian pada bulan ini</td></tr>'}</tbody></table></div>"""
+      <tbody>{baris or '<tr><td colspan=12 class=muted>belum ada penggajian pada bulan ini</td></tr>'}</tbody></table></div>"""
     return page(request, "/gaji", "Gaji", isi)
 
 
@@ -1925,178 +2090,263 @@ def _sandi_html(nama_field: str, sudah_ada: bool, label: str = "Sandi SSH") -> s
 def _kartu_pusat(p: dict) -> str:
     punya_sandi = bool(str(p.get("ssh_pass") or ""))
     return f"""<div class="card">
-      <h2 style="margin-top:0">🖥️ Box pusat</h2>
+      <h2 style="margin-top:0">🖥️ Identitas server pusat</h2>
+      <p class="bantu" style="margin-bottom:12px">Data ini dipakai aplikasi untuk
+      mengenali dan memeriksa server utama.</p>
       <form method="post" action="{U('/sistem/pusat')}">
         <div class="grid">
-          <div><label class="muted kecil">Nama</label>
+          <div><label class="muted kecil">Nama server</label>
+            <span class="bantu">Nama untuk mengenali server ini.</span>
             <input type="text" name="nama" value="{esc(p.get('nama'))}"></div>
-          <div><label class="muted kecil">IP Tailscale</label>
+          <div><label class="muted kecil">Alamat server (khusus teknisi)</label>
+            <span class="bantu">Alamat khusus antar-server, biasanya 100.x.x.x.</span>
             <input type="text" name="tailscale_ip" value="{esc(p.get('tailscale_ip'))}"></div>
-          <div><label class="muted kecil">IP LAN</label>
+          <div><label class="muted kecil">Alamat jaringan lokal (khusus teknisi)</label>
+            <span class="bantu">Alamat di jaringan toko, mis. 192.168.x.x.</span>
             <input type="text" name="lan_ip" value="{esc(p.get('lan_ip'))}"></div>
           <div><label class="muted kecil">Port</label>
+            <span class="bantu">Nomor pintu layanan. Biasanya 8000.</span>
             <input type="text" name="port" value="{esc(p.get('port') or 8000)}"></div>
-          <div><label class="muted kecil">User SSH</label>
+          <div><label class="muted kecil">User SSH (khusus teknisi)</label>
+            <span class="bantu">Nama akun untuk masuk ke server. Biasanya root.</span>
             <input type="text" name="ssh_user" value="{esc(p.get('ssh_user') or 'root')}"></div>
           {_sandi_html('ssh_pass', punya_sandi)}
         </div>
         <div class="row" style="margin-top:12px">
-          <button>💾 Simpan</button>
+          <button class="tombol-utama">💾 Simpan</button>
         </div>
       </form>
       <form method="post" action="{U('/sistem/uji')}" class="row" style="margin-top:8px">
         <input type="hidden" name="kode" value="pusat">
-        <button class="ghost">🔍 Uji box pusat</button>
-        <span class="muted kecil">Membaca suhu/CPU/RAM tanpa mengubah data.</span>
+        <button class="ghost">🔍 Uji koneksi server</button>
+        <span class="bantu" style="margin:0">Membaca suhu/CPU/RAM tanpa mengubah data.</span>
       </form>
     </div>"""
 
 
-def _kartu_cabang(kode: str, c: dict) -> str:
+def _kartu_cabang(kode: str, c: dict, lain: bool = False) -> str:
     punya_sandi = bool(str(c.get("ssh_pass") or ""))
-    status = ('<span class="pill p-ok">aktif</span>' if c.get("aktif", True)
-              else '<span class="pill p-warn">nonaktif</span>')
+    aktif = bool(c.get("aktif", True))
+    kelas_status = "ok" if aktif else "bad"
+    teks_status = "Online" if aktif else "Offline"
+    lencana_lain = ('<span class="pill p-warn" title="Bukan cabang fisik">'
+                    'bukan cabang</span>' if lain else "")
     asal = ('<span class="pill p-warn">dari DB</span>'
             if c.get("_sumber") == "db" else '<span class="pill p-ok">dari JSON</span>')
-    return f"""<div class="card">
-      <h2 style="margin-top:0">{esc(kode)} · {esc(c.get('nama') or kode)} {status} {asal}</h2>
-      <form method="post" action="{U('/sistem/cabang')}">
-        <input type="hidden" name="kode" value="{esc(kode)}">
-        <div class="grid">
-          <div><label class="muted kecil">Nama cabang</label>
-            <input type="text" name="nama" value="{esc(c.get('nama'))}"></div>
-          <div><label class="muted kecil">IP Tailscale</label>
-            <input type="text" name="tailscale_ip" value="{esc(c.get('tailscale_ip'))}"></div>
-          <div><label class="muted kecil">IP LAN</label>
-            <input type="text" name="lan_ip" value="{esc(c.get('lan_ip'))}"></div>
-          <div><label class="muted kecil">Port</label>
-            <input type="text" name="port" value="{esc(c.get('port') or 8000)}"></div>
-          <div><label class="muted kecil">User SSH</label>
-            <input type="text" name="ssh_user" value="{esc(c.get('ssh_user') or 'root')}"></div>
-          {_sandi_html('ssh_pass', punya_sandi)}
+    ip = (c.get("tailscale_ip") or c.get("lan_ip")
+          or (sistem.ip_efektif(c) if hasattr(sistem, "ip_efektif") else "") or "—")
+    return f"""<div class="card cabang-kartu">
+      <div class="cabang-kepala">
+        <div>
+          <h3>{esc(kode)} · {esc(c.get('nama') or kode)} {lencana_lain}</h3>
+          <div class="cabang-info">
+            <span class="chip {kelas_status}"><span class="chip-ikon">●</span>
+              <span>{teks_status}<span class="bantu">Status pantau cabang.</span></span></span>
+            <span class="chip"><span class="chip-ikon">🌐</span>
+              <span>{esc(ip)}<span class="bantu">Alamat cabang.</span></span></span>
+            {asal}
+          </div>
         </div>
-        <div class="row" style="margin-top:12px"><button>💾 Simpan</button></div>
-      </form>
-      <div class="row" style="margin-top:8px">
-        <form method="post" action="{U('/sistem/uji')}">
-          <input type="hidden" name="kode" value="{esc(kode)}">
-          <button class="ghost">🔍 Uji</button>
-        </form>
-        <form method="post" action="{U('/sistem/cabang/hapus')}">
-          <input type="hidden" name="kode" value="{esc(kode)}">
-          <input type="hidden" name="tahap" value="tanya">
-          <button class="danger">🗑️ Hapus</button>
-        </form>
-        <span class="muted kecil">Hapus hanya dari konfigurasi, bukan dari tabel toko.</span>
+        <div class="row">
+          <form method="post" action="{U('/sistem/cabang/hapus')}"
+                onsubmit="return confirm('Hapus cabang {esc(kode)} dari daftar pantau?')">
+            <input type="hidden" name="kode" value="{esc(kode)}">
+            <input type="hidden" name="tahap" value="tanya">
+            <button class="danger">🗑️ Hapus</button>
+          </form>
+        </div>
       </div>
+      <details class="lipat-ubah">
+        <summary>✏️ Ubah cabang</summary>
+        <div class="isi-ubah">
+          <form method="post" action="{U('/sistem/cabang')}">
+            <input type="hidden" name="kode" value="{esc(kode)}">
+            <div class="grid">
+              <div><label class="muted kecil">Nama cabang</label>
+                <input type="text" name="nama" value="{esc(c.get('nama'))}"></div>
+              <div><label class="muted kecil">Alamat server (khusus teknisi)</label>
+                <span class="bantu">Alamat khusus antar-server, biasanya 100.x.x.x.</span>
+                <input type="text" name="tailscale_ip" value="{esc(c.get('tailscale_ip'))}"></div>
+              <div><label class="muted kecil">Alamat jaringan lokal (khusus teknisi)</label>
+                <span class="bantu">Alamat di jaringan toko, mis. 192.168.x.x.</span>
+                <input type="text" name="lan_ip" value="{esc(c.get('lan_ip'))}"></div>
+              <div><label class="muted kecil">Port</label>
+                <span class="bantu">Nomor pintu layanan. Biasanya 8000.</span>
+                <input type="text" name="port" value="{esc(c.get('port') or 8000)}"></div>
+              <div><label class="muted kecil">User SSH (khusus teknisi)</label>
+                <span class="bantu">Nama akun untuk masuk ke cabang. Biasanya root.</span>
+                <input type="text" name="ssh_user" value="{esc(c.get('ssh_user') or 'root')}"></div>
+              {_sandi_html('ssh_pass', punya_sandi)}
+            </div>
+            <div class="row" style="margin-top:12px"><button class="tombol-utama">💾 Simpan</button></div>
+          </form>
+          <div class="row" style="margin-top:8px">
+            <form method="post" action="{U('/sistem/uji')}">
+              <input type="hidden" name="kode" value="{esc(kode)}">
+              <button class="ghost">🔍 Uji koneksi</button>
+            </form>
+            <span class="bantu" style="margin:0">Hapus hanya dari konfigurasi, bukan dari tabel toko.</span>
+          </div>
+        </div>
+      </details>
     </div>"""
 
 
 def _kartu_tambah_cabang(tersedia: list[str]) -> str:
     if not tersedia:
-        return ('<div class="card"><b>➕ Tambah cabang</b><p class="muted kecil" '
+        return ('<details><summary>➕ Tambah cabang</summary>'
+                '<div class="isi-details"><p class="muted kecil" '
                 'style="margin-bottom:0">Semua toko di tabel <code>shops</code> sudah '
-                'terdaftar di konfigurasi.</p></div>')
+                'terdaftar di konfigurasi.</p></div></details>')
     opsi = "".join(f'<option value="{esc(k)}">{esc(k)}</option>' for k in tersedia)
-    return f"""<div class="card">
-      <h2 style="margin-top:0">➕ Tambah cabang</h2>
-      <form method="post" action="{U('/sistem/cabang')}">
-        <div class="grid">
-          <div><label class="muted kecil">Kode toko (dari tabel shops)</label>
-            <select name="kode">{opsi}</select></div>
-          <div><label class="muted kecil">Nama cabang</label>
-            <input type="text" name="nama" placeholder="Cabang ..."></div>
-          <div><label class="muted kecil">IP Tailscale</label>
-            <input type="text" name="tailscale_ip" placeholder="100.x.y.z"></div>
-          <div><label class="muted kecil">IP LAN</label>
-            <input type="text" name="lan_ip" placeholder="192.168.x.y"></div>
-          <div><label class="muted kecil">Port</label>
-            <input type="text" name="port" value="8000"></div>
-          <div><label class="muted kecil">User SSH</label>
-            <input type="text" name="ssh_user" value="root"></div>
-          {_sandi_html('ssh_pass', False)}
-        </div>
-        <div class="row" style="margin-top:12px"><button>➕ Tambah</button></div>
-      </form>
-    </div>"""
+    return f"""<details>
+      <summary>➕ Tambah cabang</summary>
+      <div class="isi-details">
+        <p class="bantu" style="margin:0 0 10px">Hubungkan toko baru yang sudah ada
+        di daftar toko. Isi alamatnya bila diminta teknisi.</p>
+        <form method="post" action="{U('/sistem/cabang')}">
+          <div class="grid">
+            <div><label class="muted kecil">Kode toko (dari tabel shops)</label>
+              <select name="kode">{opsi}</select></div>
+            <div><label class="muted kecil">Nama cabang</label>
+              <input type="text" name="nama" placeholder="Cabang ..."></div>
+            <div><label class="muted kecil">Alamat server (khusus teknisi)</label>
+              <span class="bantu">Alamat khusus antar-server, biasanya 100.x.y.z.</span>
+              <input type="text" name="tailscale_ip" placeholder="100.x.y.z"></div>
+            <div><label class="muted kecil">Alamat jaringan lokal (khusus teknisi)</label>
+              <span class="bantu">Alamat di jaringan toko, mis. 192.168.x.y.</span>
+              <input type="text" name="lan_ip" placeholder="192.168.x.y"></div>
+            <div><label class="muted kecil">Port</label>
+              <span class="bantu">Nomor pintu layanan. Biasanya 8000.</span>
+              <input type="text" name="port" value="8000"></div>
+            <div><label class="muted kecil">User SSH (khusus teknisi)</label>
+              <span class="bantu">Nama akun untuk masuk ke cabang. Biasanya root.</span>
+              <input type="text" name="ssh_user" value="root"></div>
+            {_sandi_html('ssh_pass', False)}
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button class="tombol-utama">➕ Tambah</button>
+          </div>
+        </form>
+      </div>
+    </details>"""
 
 
 def _kartu_backup(b: dict, arsip: list[dict], disk: dict) -> str:
     punya_sandi = bool(str(b.get("pass") or ""))
     baris = ""
     for a in arsip:
-        baris += (f'<tr><td class="kecil">{esc(a["nama"])}</td>'
-                  f'<td class="kecil">{esc(a["ukuran_teks"])}</td>'
-                  f'<td class="kecil muted">{esc(a["waktu_teks"])}</td></tr>')
+        baris += (f'<div class="arsip-baris"><span class="arsip-ikon">🗄️</span>'
+                  f'<span class="arsip-nama">{esc(a["nama"])}</span>'
+                  f'<span class="arsip-meta">{esc(a["ukuran_teks"])} · '
+                  f'{esc(a["waktu_teks"])}</span></div>')
+    if not baris:
+        baris = '<p class="bantu" style="margin:4px 0">Belum ada arsip backup.</p>'
+    hari = 0.0
+    if arsip:
+        try:
+            hari = (time.time() - float(arsip[0].get("waktu").timestamp())) / 86400.0
+        except (AttributeError, ValueError, OSError):
+            hari = 0.0
+    if not arsip:
+        kelas_umur, teks_umur = "bad", "belum pernah backup"
+    elif hari > 7:
+        kelas_umur, teks_umur = "bad", f"terakhir {hari:.0f} hari lalu"
+    else:
+        kelas_umur = "ok"
+        teks_umur = "terakhir hari ini" if hari < 1 else f"terakhir {hari:.0f} hari lalu"
     remote_cek = "checked" if b.get("remote") else ""
     return f"""<div class="card">
-      <h2 style="margin-top:0">💾 Tujuan backup</h2>
-      <form method="post" action="{U('/sistem/backup')}">
-        <div class="grid">
-          <div><label class="muted kecil">Folder lokal</label>
-            <input type="text" name="tujuan" value="{esc(b.get('tujuan'))}"></div>
-          <div><label class="muted kecil">Jam harian (HH:MM)</label>
-            <input type="time" name="jam" value="{esc(b.get('jam') or '02:00')}"></div>
-          <div><label class="muted kecil">Jumlah arsip disimpan</label>
-            <input type="number" name="simpan" min="1" max="999"
-                   value="{esc(b.get('simpan') or 30)}"></div>
-        </div>
-        <div class="row" style="margin-top:10px">
-          <label class="muted kecil"><input type="checkbox" name="remote" value="1"
-            {remote_cek}> Kirim juga ke tujuan remote</label>
-        </div>
-        <div class="grid">
-          <div><label class="muted kecil">Host remote</label>
-            <input type="text" name="host" value="{esc(b.get('host'))}"></div>
-          <div><label class="muted kecil">User SSH / SMB</label>
-            <input type="text" name="user" value="{esc(b.get('user'))}"
-                   placeholder="kosong = SMB guest"></div>
-          {_sandi_html('sandi', punya_sandi, 'Sandi remote')}
-          <div><label class="muted kecil">Folder remote</label>
-            <input type="text" name="dir" value="{esc(b.get('dir'))}"
-                   placeholder="mis. BACKUP/Absensi"></div>
-        </div>
-        <div class="row" style="margin-top:12px"><button>💾 Simpan tujuan</button></div>
-      </form>
-      <div class="row" style="margin-top:8px">
+      <h2 style="margin-top:0">💾 Backup data</h2>
+      <p class="bantu" style="margin:0 0 12px">Salinan cadangan otomatis agar data absen
+      dan gaji tidak hilang bila terjadi masalah.</p>
+      <div class="ringkasan-status">
+        <div class="chip {kelas_umur}"><span class="chip-ikon">🗓️</span>
+          <span>Backup {teks_umur}
+          <span class="bantu">{esc(arsip[0]['waktu_teks']) if arsip else 'belum ada arsip'}</span></span></div>
+        <div class="chip"><span class="chip-ikon">💽</span>
+          <span>Sisa disk {esc(disk.get('teks_bebas'))}
+          <span class="bantu">{esc(disk.get('teks_total'))} total ·
+            {esc(disk.get('persen'))}% terpakai</span></span></div>
+      </div>
+      <div class="row" style="margin:4px 0 14px">
+        <form method="post" action="{U('/sistem/backup/sekarang')}"
+              onsubmit="return confirm('Jalankan backup sekarang? Proses beberapa detik.')">
+          <button class="tombol-utama">💾 Backup sekarang</button>
+        </form>
         <form method="post" action="{U('/sistem/backup/uji-tulis')}"
               onsubmit="return confirm('Buat, tulis, lalu hapus satu berkas uji di folder tujuan?')">
           <button class="ghost">📝 Uji tulis</button>
         </form>
-        <form method="post" action="{U('/sistem/backup/sekarang')}"
-              onsubmit="return confirm('Jalankan backup sekarang? Proses beberapa detik.')">
-          <button>💾 Backup sekarang</button>
-        </form>
-        <span class="muted kecil">Sisa disk: <b>{esc(disk.get('teks_bebas'))}</b>
-          dari {esc(disk.get('teks_total'))} ({esc(disk.get('persen'))}% terpakai)</span>
       </div>
       <h2>5 backup terakhir</h2>
-      <div style="overflow:auto"><table>
-        <thead><tr><th>Nama</th><th>Ukuran</th><th>Waktu</th></tr></thead>
-        <tbody>{baris or '<tr><td colspan=3 class="muted">belum ada arsip</td></tr>'}</tbody>
-      </table></div>
+      <div class="arsip-daftar">{baris}</div>
+      <details class="lipat-ubah">
+        <summary>⚙️ Ubah tujuan backup (untuk teknisi)</summary>
+        <div class="isi-ubah">
+          <form method="post" action="{U('/sistem/backup')}">
+            <div class="grid">
+              <div><label class="muted kecil">Folder penyimpanan backup</label>
+                <span class="bantu">Tempat berkas cadangan disimpan di server.</span>
+                <input type="text" name="tujuan" value="{esc(b.get('tujuan'))}"></div>
+              <div><label class="muted kecil">Jam backup otomatis (HH:MM)</label>
+                <span class="bantu">Waktu backup berjalan sendiri setiap hari.</span>
+                <input type="time" name="jam" value="{esc(b.get('jam') or '02:00')}"></div>
+              <div><label class="muted kecil">Jumlah backup disimpan</label>
+                <span class="bantu">Backup lama dibuang bila melebihi jumlah ini.</span>
+                <input type="number" name="simpan" min="1" max="999"
+                       value="{esc(b.get('simpan') or 30)}"></div>
+            </div>
+            <div class="row" style="margin-top:10px">
+              <label class="muted kecil"><input type="checkbox" name="remote" value="1"
+                {remote_cek}> Kirim juga ke tempat lain (remote)</label>
+            </div>
+            <div class="grid">
+              <div><label class="muted kecil">Alamat tujuan remote (khusus teknisi)</label>
+                <span class="bantu">Server atau NAS lain untuk salinan tambahan.</span>
+                <input type="text" name="host" value="{esc(b.get('host'))}"></div>
+              <div><label class="muted kecil">User remote (khusus teknisi)</label>
+                <span class="bantu">Kosongkan bila memakai akses SMB tamu.</span>
+                <input type="text" name="user" value="{esc(b.get('user'))}"
+                       placeholder="kosong = SMB guest"></div>
+              {_sandi_html('sandi', punya_sandi, 'Sandi remote')}
+              <div><label class="muted kecil">Folder remote (khusus teknisi)</label>
+                <span class="bantu">Contoh: BACKUP/Absensi.</span>
+                <input type="text" name="dir" value="{esc(b.get('dir'))}"
+                       placeholder="mis. BACKUP/Absensi"></div>
+            </div>
+            <div class="row" style="margin-top:12px"><button class="tombol-utama">💾 Simpan tujuan</button></div>
+          </form>
+        </div>
+      </details>
     </div>"""
 
 
 def _kartu_alert(a: dict) -> str:
     return f"""<div class="card">
-      <h2 style="margin-top:0">⚙️ Ambang alert</h2>
+      <h2 style="margin-top:0">⚙️ Ambang peringatan</h2>
+      <p class="bantu" style="margin:0 0 10px">Batas kapan teknisi perlu diberi tahu
+      bahwa server mulai bermasalah.</p>
       <form method="post" action="{U('/sistem/alert')}">
         <div class="grid">
-          <div><label class="muted kecil">Suhu (°C)</label>
+          <div><label class="muted kecil">Suhu maksimal (°C)</label>
+            <span class="bantu">Peringatan bila server lebih panas dari ini.</span>
             <input type="number" name="suhu" min="1" max="150"
                    value="{esc(a.get('suhu') or 70)}"></div>
-          <div><label class="muted kecil">RAM (%)</label>
+          <div><label class="muted kecil">Pemakaian RAM maksimal (%)</label>
+            <span class="bantu">Peringatan bila memori hampir penuh.</span>
             <input type="number" name="ram" min="1" max="100"
                    value="{esc(a.get('ram') or 85)}"></div>
-          <div><label class="muted kecil">Disk (%)</label>
+          <div><label class="muted kecil">Pemakaian disk maksimal (%)</label>
+            <span class="bantu">Peringatan bila penyimpanan hampir penuh.</span>
             <input type="number" name="disk" min="1" max="100"
                    value="{esc(a.get('disk') or 85)}"></div>
-          <div><label class="muted kecil">Dianggap mati (menit)</label>
+          <div><label class="muted kecil">Dianggap mati setelah (menit)</label>
+            <span class="bantu">Lama tidak menjawab sebelum dianggap mati.</span>
             <input type="number" name="mati_menit" min="1" max="1440"
                    value="{esc(a.get('mati_menit') or 10)}"></div>
         </div>
-        <div class="row" style="margin-top:12px"><button>💾 Simpan ambang</button></div>
+        <div class="row" style="margin-top:12px"><button class="tombol-utama">💾 Simpan ambang</button></div>
       </form>
     </div>"""
 
@@ -2122,8 +2372,19 @@ async def sistem_page(request: Request):
                       for s in db_shops()]
     except Exception:  # noqa: BLE001
         semua_toko = []
-    tersedia = [k for k in semua_toko if k and k not in cabang]
-    kartu = "".join(_kartu_cabang(k, c) for k, c in sorted(cabang.items()))
+    # Pisahkan: pusat (server ini) dan cabang sungguhan. TEMPAT_LAIN bukan cabang.
+    kode_pusat = ""
+    try:
+        kode_pusat = str(sistem.kode_pusat() or "")
+    except Exception:  # noqa: BLE001
+        kode_pusat = ""
+    bukan = {"TEMPAT_LAIN"}
+    cabang_asli = {k: v for k, v in cabang.items()
+                   if str(k).upper() not in bukan and str(k).upper() != kode_pusat.upper()}
+    lain_lain = {k: v for k, v in cabang.items() if str(k).upper() in bukan}
+    tersedia = [k for k in semua_toko if k and k not in cabang and k not in bukan]
+    kartu = "".join(_kartu_cabang(k, c) for k, c in sorted(cabang_asli.items()))
+    kartu_lain = "".join(_kartu_cabang(k, c, lain=True) for k, c in sorted(lain_lain.items()))
     pesan = ""
     if ok:
         pesan += f'<div class="card ok">✅ {esc(ok)}</div>'
@@ -2131,18 +2392,73 @@ async def sistem_page(request: Request):
         pesan += f'<div class="card bad">❌ {esc(error)}</div>'
     if uji:
         pesan += f'<div class="card"><b>Hasil uji:</b> {esc(uji)}</div>'
+    try:
+        cek_server = sistem.uji_box(pusat)
+        server_hidup = bool(cek_server.get("ok"))
+        pesan_server = str(cek_server.get("pesan") or "")
+    except Exception:  # noqa: BLE001
+        server_hidup = False
+        pesan_server = ""
+    backup_terakhir = arsip[0]["waktu"] if arsip else None
+    if backup_terakhir is None:
+        umur_backup = None
+    else:
+        umur_backup = max(0, (datetime.now() - backup_terakhir).days)
+    if server_hidup:
+        kelas_server, teks_server = "ok", "hidup"
+        saran_server = "Server menjawab dengan normal."
+    else:
+        kelas_server, teks_server = "bad", "mati"
+        saran_server = (f"Server tidak menjawab ({pesan_server}). Hubungi teknisi."
+                        if pesan_server else "Server tidak menjawab. Hubungi teknisi.")
+    if backup_terakhir is None:
+        kelas_backup, teks_backup = "bad", "belum ada"
+        saran_backup = "Belum ada backup. Jalankan backup sekarang."
+    elif umur_backup > 7:
+        kelas_backup = "bad"
+        teks_backup = backup_terakhir.strftime("%d-%m-%Y")
+        saran_backup = f"Backup terakhir {umur_backup} hari lalu. Segera backup lagi."
+    else:
+        kelas_backup = "ok"
+        teks_backup = backup_terakhir.strftime("%d-%m-%Y")
+        saran_backup = f"Backup terakhir {umur_backup} hari lalu."
+    kelas_cabang = "ok" if cabang_asli else "warn"
+    saran_cabang = (f"{len(cabang_asli)} cabang dipantau (pusat tidak dihitung)."
+                    if cabang_asli
+                    else "Belum ada cabang. Tambahkan bila toko sudah siap.")
     isi = f"""{pesan}
-    <div class="card">
-      <p class="muted kecil" style="margin:0">Semua pengaturan di halaman ini disimpan di
-      <code>.sistem.json</code> dan dibaca ulang tanpa restart layanan. Sandi tidak pernah
-      dikirim balik ke halaman ini.</p>
+    <div class="kepala"><p class="eyebrow">Sistem</p>
+      <h1 style="margin:0">Kesehatan aplikasi</h1>
+      <p class="bantu" style="margin:4px 0 0">Ringkasan cepat. Bagian untuk teknisi
+      bisa dilipat di bawah.</p></div>
+    <div class="ringkasan-status" aria-label="Ringkasan status sistem">
+      <div class="chip {kelas_server}"><span class="chip-ikon">🖥️</span>
+        <span>Server: <b>{teks_server}</b><span class="bantu">{esc(saran_server)}</span></span></div>
+      <div class="chip {kelas_backup}"><span class="chip-ikon">💾</span>
+        <span>Backup terakhir: <b>{teks_backup}</b><span class="bantu">{esc(saran_backup)}</span></span></div>
+      <div class="chip {kelas_cabang}"><span class="chip-ikon">🏪</span>
+        <span>Cabang terpantau: <b>{len(cabang_asli)}</b><span class="bantu">{esc(saran_cabang)}</span></span></div>
     </div>
-    {_kartu_pusat(pusat)}
-    <h2>🏪 Daftar cabang ({len(cabang)})</h2>
+    <h2>🏪 Cabang &amp; toko</h2>
+    <p class="bantu">Pusat: <b>{esc(cabang.get(kode_pusat, {}).get('nama') or kode_pusat or '—')}</b>
+      (server ini) · {len(cabang_asli)} cabang dipantau</p>
+    <p class="bantu" style="margin:-4px 0 10px">Daftar toko yang dipantau. Klik
+    "Ubah cabang" bila alamat toko berubah.</p>
     {kartu or '<div class="card muted">Belum ada cabang terdaftar.</div>'}
+    {(('<h2>🚪 Akses luar</h2><p class="bantu">Penanda absen dari jaringan '
+        'yang tidak dikenali. Bukan cabang fisik, hanya pencatat.</p>' + kartu_lain)
+      if kartu_lain else '')}
     {_kartu_tambah_cabang(tersedia)}
     {_kartu_backup(backup, arsip, disk)}
-    {_kartu_alert(alert)}"""
+    <details>
+      <summary>⚙️ Pengaturan teknis (untuk teknisi)</summary>
+      <div class="isi-details">
+        <p class="bantu">Bagian ini hanya untuk teknisi. Sebagian besar pemilik
+        tidak perlu mengubah apa pun di sini.</p>
+        {_kartu_pusat(pusat)}
+        {_kartu_alert(alert)}
+      </div>
+    </details>"""
     return page(request, "/sistem", "Sistem", isi)
 
 
@@ -2414,3 +2730,203 @@ async def sistem_backup_sekarang(request: Request):
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="warning")
+
+# ---------------------------------------------------------------- jadwal tugas
+@app.get("/panel/jadwal", response_class=HTMLResponse)
+@router.get("/jadwal", response_class=HTMLResponse)
+async def jadwal_get(request: Request, key: str = "", pesan: str = "", error: str = ""):
+    r = butuh_login(request, "/jadwal")
+    if r:
+        return r
+    import panel_jadwal as pj
+    daftar = pj.daftar()
+    satu = pj.aturan(key) if key else None
+    isi = (pj._form(satu, pesan, error) + pj._tabel(daftar))
+    return page(request, "/jadwal", "Jadwal Tugas", isi)
+
+
+@app.post("/panel/jadwal/simpan", response_class=HTMLResponse)
+@router.post("/jadwal/simpan", response_class=HTMLResponse)
+async def jadwal_simpan(request: Request,
+                        key: str = Form(""), nama: str = Form(""),
+                        pertanyaan: str = Form(""), hari: int = Form(0),
+                        jam: str = Form("09:00"), ulang_menit: int = Form(60),
+                        alur: str = Form("ya_tidak"), teks_selesai: str = Form(""),
+                        aktif: str = Form("")):
+    if not sesi_ok(request):
+        return RedirectResponse(U("/masuk"), status_code=303)
+    # Halaman Jadwal Tugas sengaja TIDAK terkena READ_ONLY: pemilik perlu bisa
+    # menambah/mengurangi tugas dari web. Gerbang MENULIS tetap berlaku untuk
+    # Database SQL, Berkas, Backup, Restart, dan Menu Bot.
+    import panel_jadwal as pj
+    nama = (nama or "").strip()
+    pertanyaan = (pertanyaan or "").strip()
+    jam = (jam or "").strip()
+    if not nama or not pertanyaan:
+        return RedirectResponse(U("/jadwal") + "?error=" + urllib.parse.quote(
+            "Nama tugas dan pertanyaan wajib diisi"), status_code=303)
+    if not re.match(r"^([01]?\d|2[0-3]):[0-5]\d$", jam):
+        return RedirectResponse(U("/jadwal") + "?error=" + urllib.parse.quote(
+            "Jam harus bentuk HH:MM, mis. 09:00"), status_code=303)
+    # -1 = setiap hari (nilai 0 tetap berarti Senin)
+    tiap_hari = 1 if int(hari) == -1 else 0
+    if not tiap_hari and not (0 <= int(hari) <= 6):
+        return RedirectResponse(U("/jadwal") + "?error=" + urllib.parse.quote(
+            "Hari tidak valid"), status_code=303)
+    hari_simpan = 0 if tiap_hari else int(hari)
+    pj.init_tabel()
+    k = (key or "").strip() or pj._kunci_aman(nama)
+    import database as _db
+    with _db.get_conn() as conn:
+        ada = conn.execute("SELECT key FROM jadwal_tugas_aturan WHERE key=?", (k,)).fetchone()
+        if ada:
+            conn.execute(
+                "UPDATE jadwal_tugas_aturan SET nama=?, pertanyaan=?, hari=?, jam=?,"
+                " ulang_menit=?, alur=?, teks_selesai=?, aktif=?, tiap_hari=?,"
+                " updated_at=? WHERE key=?",
+                (nama, pertanyaan, hari_simpan, jam,
+                 max(1, min(1440, int(ulang_menit))), alur, teks_selesai,
+                 1 if aktif else 0, tiap_hari, _db.now_str(), k))
+        else:
+            conn.execute(
+                "INSERT INTO jadwal_tugas_aturan (key, nama, pertanyaan, hari, jam,"
+                " ulang_menit, alur, teks_selesai, aktif, tiap_hari, created_at, updated_at)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (k, nama, pertanyaan, hari_simpan, jam,
+                 max(1, min(1440, int(ulang_menit))), alur, teks_selesai,
+                 1 if aktif else 0, tiap_hari, _db.now_str(), _db.now_str()))
+    return RedirectResponse(U("/jadwal") + "?pesan=" + urllib.parse.quote(
+        f"Tugas \"{nama}\" disimpan"), status_code=303)
+
+
+@app.post("/panel/jadwal/hapus", response_class=HTMLResponse)
+@router.post("/jadwal/hapus", response_class=HTMLResponse)
+async def jadwal_hapus(request: Request, key: str = Form("")):
+    if not sesi_ok(request):
+        return RedirectResponse(U("/masuk"), status_code=303)
+    # Halaman Jadwal Tugas sengaja TIDAK terkena READ_ONLY: pemilik perlu bisa
+    # menambah/mengurangi tugas dari web. Gerbang MENULIS tetap berlaku untuk
+    # Database SQL, Berkas, Backup, Restart, dan Menu Bot.
+    import panel_jadwal as pj
+    if key in pj.TAK_BISA_HAPUS:
+        return RedirectResponse(U("/jadwal") + "?error=" + urllib.parse.quote(
+            f"Tugas \"{key}\" adalah fitur inti dan tidak bisa dihapus "
+            "(bisa dinonaktifkan)"), status_code=303)
+    pj.init_tabel()
+    import database as _db
+    with _db.get_conn() as conn:
+        conn.execute("DELETE FROM jadwal_tugas_aturan WHERE key=?", (key,))
+    return RedirectResponse(U("/jadwal") + "?pesan=" + urllib.parse.quote(
+        "Tugas dihapus"), status_code=303)
+
+
+# ---------------------------------------------------------------- notice tugas
+@app.get("/panel/notice", response_class=HTMLResponse)
+@router.get("/notice", response_class=HTMLResponse)
+async def notice_get(request: Request, pesan: str = "", error: str = ""):
+    r = butuh_login(request, "/notice")
+    if r:
+        return r
+    import panel_notice as pn
+    import notice as nt
+    isi = pn._form(pesan, error) + pn._tabel(nt.daftar_job())
+    return page(request, "/notice", "Notice & Tugas", isi)
+
+
+@app.post("/panel/notice/simpan", response_class=HTMLResponse)
+@router.post("/notice/simpan", response_class=HTMLResponse)
+async def notice_simpan(request: Request,
+                        judul: str = Form(""), pertanyaan: str = Form(""),
+                        teks_selesai: str = Form(""), sasaran: str = Form("toko"),
+                        tujuan: str = Form("channel"), ulang: str = Form("ulang30"),
+                        bukti: str = Form(""), waktu: str = Form("sekarang"),
+                        jadwal: str = Form("")):
+    if not sesi_ok(request):
+        return RedirectResponse(U("/masuk"), status_code=303)
+    import notice as nt
+    judul = (judul or "").strip()
+    pertanyaan = (pertanyaan or "").strip()
+    if not judul or not pertanyaan:
+        return RedirectResponse(U("/notice") + "?error=" + urllib.parse.quote(
+            "Judul dan pertanyaan wajib diisi"), status_code=303)
+    tanggal = ""
+    jam = ""
+    if waktu == "nanti":
+        jadwal = (jadwal or "").strip().replace("T", " ")
+        m = re.match(r"^(\d{4}-\d{2}-\d{2})[ ]([01]?\d|2[0-3]):([0-5]\d)$", jadwal)
+        if not m:
+            return RedirectResponse(U("/notice") + "?error=" + urllib.parse.quote(
+                "Tanggal & jam harus diisi (YYYY-MM-DD HH:MM)"), status_code=303)
+        tanggal = m.group(1)
+        jam = f"{int(m.group(2)):02d}:{m.group(3)}"
+    token = nt.job_baru(judul, pertanyaan, teks_selesai.strip() or nt.TEKS_STATUS,
+                        sasaran=sasaran, tujuan=tujuan, ulang=ulang,
+                        bukti=1 if bukti else 0, tanggal=tanggal, jam=jam)
+    ket = "dijadwalkan " + (f"{tanggal} {jam}" if tanggal else "sekarang")
+    return RedirectResponse(U("/notice") + "?pesan=" + urllib.parse.quote(
+        f"Tugas \"{judul}\" disimpan ({ket})"), status_code=303)
+
+
+@app.post("/panel/notice/kirim", response_class=HTMLResponse)
+@router.post("/notice/kirim", response_class=HTMLResponse)
+async def notice_kirim(request: Request, token: str = Form("")):
+    if not sesi_ok(request):
+        return RedirectResponse(U("/masuk"), status_code=303)
+    import notice as nt
+    # Panel tidak memegang Bot: turunkan jadwal ke sekarang, loop bot mengirim.
+    if not nt.tandai_sekarang((token or "").strip()):
+        return RedirectResponse(U("/notice") + "?error=" + urllib.parse.quote(
+            "Tugas tidak ditemukan"), status_code=303)
+    return RedirectResponse(U("/notice") + "?pesan=" + urllib.parse.quote(
+        "Tugas dijadwalkan kirim sekarang — dikirim oleh bot dalam ±30 detik"),
+        status_code=303)
+
+
+@app.post("/panel/notice/hapus", response_class=HTMLResponse)
+@router.post("/notice/hapus", response_class=HTMLResponse)
+async def notice_hapus(request: Request, token: str = Form("")):
+    if not sesi_ok(request):
+        return RedirectResponse(U("/masuk"), status_code=303)
+    import notice as nt
+    nt.job_hapus((token or "").strip())
+    return RedirectResponse(U("/notice") + "?pesan=" + urllib.parse.quote(
+        "Tugas dihapus"), status_code=303)
+
+
+# ---------------------------------------------------------------- riwayat channel
+@app.get("/panel/riwayat", response_class=HTMLResponse)
+@router.get("/riwayat", response_class=HTMLResponse)
+async def riwayat_get(request: Request, dari: str = "", sampai: str = "",
+                      pesan: str = "", error: str = ""):
+    r = butuh_login(request, "/riwayat")
+    if r:
+        return r
+    import pembersih_channel as pc
+    import panel_riwayat as pr
+    import database as _db
+    from datetime import timedelta as _timedelta
+    hari_ini = _db.now_wib().strftime("%Y-%m-%d")
+    dari = (dari or "").strip() or (
+        _db.now_wib() - _timedelta(days=6)).strftime("%Y-%m-%d")
+    sampai = (sampai or "").strip() or hari_ini
+    try:
+        rows = pc.ringkas(dari, sampai)
+    except Exception as exc:  # noqa: BLE001
+        rows = []
+        error = error or f"Gagal membaca riwayat: {exc}"
+    jam = f"{pc.jam_bersih()[0]:02d}:{pc.jam_bersih()[1]:02d}"
+    isi = pr._isi(rows, dari, sampai, pesan, error, jam)
+    return page(request, "/riwayat", "Riwayat Channel", isi)
+
+
+@app.post("/panel/riwayat/jam", response_class=HTMLResponse)
+@router.post("/riwayat/jam", response_class=HTMLResponse)
+async def riwayat_jam(request: Request, jam: str = Form("")):
+    if not sesi_ok(request):
+        return RedirectResponse(U("/masuk"), status_code=303)
+    import pembersih_channel as pc
+    if not pc.set_jam((jam or "").strip()):
+        return RedirectResponse(U("/riwayat") + "?error=" + urllib.parse.quote(
+            "Jam harus bentuk HH:MM (24 jam), mis. 23:58"), status_code=303)
+    return RedirectResponse(U("/riwayat") + "?pesan=" + urllib.parse.quote(
+        f"Jam pembersihan disimpan: {jam.strip()}"), status_code=303)
