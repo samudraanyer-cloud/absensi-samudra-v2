@@ -30,6 +30,10 @@ ALUR: Dict[str, Dict[str, str]] = {
         "nama": "Checklist tutup toko (6 komponen)",
         "ket": "Dikirim tiap hari. Enam komponen wajib; tombol hilang setelah lengkap.",
     },
+    "materai": {
+        "nama": "Stok materai (wajib angka + foto)",
+        "ket": "Isi jumlah pasti → di bawah ambang wajib beli → setor foto bukti.",
+    },
 }
 
 # Tugas yang tidak boleh dihapus (fitur inti memakai tabelnya sendiri).
@@ -109,6 +113,23 @@ def _seed() -> None:
                  1 if alur == "tutup_toko" else 0, db.now_str(), db.now_str()))
 
 
+def pastikan_materai() -> None:
+    """Sisipkan tugas 'materai' (Sabtu 11.00) bila belum ada."""
+    _migrasi()
+    with db.get_conn() as conn:
+        ada = conn.execute("SELECT key FROM jadwal_tugas_aturan WHERE key = 'materai'"
+                           ).fetchone()
+        if ada:
+            return
+        conn.execute(
+            "INSERT INTO jadwal_tugas_aturan (key, nama, pertanyaan, hari, jam,"
+            " ulang_menit, alur, teks_selesai, aktif, tiap_hari, created_at, updated_at)"
+            " VALUES ('materai','Stok materai',"
+            "'Besok Minggu POS tutup. Cek materai, pastikan cukup sampai Minggu malam.',"
+            "5,'11:00',30,'materai','{toko} — stok materai sudah dicek',1,0,?,?)",
+            (db.now_str(), db.now_str()))
+
+
 def pastikan_tutup_toko() -> None:
     """Sisipkan baris 'tutup_toko' bila belum ada.
 
@@ -135,6 +156,7 @@ def daftar() -> List[Dict[str, Any]]:
     _migrasi()
     _seed()
     pastikan_tutup_toko()
+    pastikan_materai()
     with db.get_conn() as conn:
         return [dict(r) for r in conn.execute(
             "SELECT * FROM jadwal_tugas_aturan"

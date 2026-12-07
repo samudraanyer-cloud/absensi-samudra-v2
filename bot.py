@@ -212,7 +212,9 @@ async def hapus_pesan_channel(bot: Bot, msg_id: int, *, konteks: str = "") -> st
         return kind
 
 
-async def kirim_channel(bot: Bot, teks: str, parse_mode: str = "HTML", reply_markup=None):
+async def kirim_channel(bot: Bot, teks: str, parse_mode: str = "HTML", reply_markup=None,
+                        senyap: bool = False):
+    """Kirim ke channel. `senyap=True` = tanpa bunyi notifikasi (dipakai saat susulan)."""
     if not CHANNEL_ID:
         return None
     if TEST_MODE:
@@ -222,7 +224,9 @@ async def kirim_channel(bot: Bot, teks: str, parse_mode: str = "HTML", reply_mar
         except OSError:
             pass
         return None
-    return await bot.send_message(CHANNEL_ID, teks, parse_mode=parse_mode, reply_markup=reply_markup)
+    return await bot.send_message(CHANNEL_ID, teks, parse_mode=parse_mode,
+                                  reply_markup=reply_markup,
+                                  disable_notification=senyap)
 
 
 HARI_ID = ("Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu")
@@ -247,15 +251,44 @@ def nama_hari_id(tgl) -> str:
     return HARI_ID[tgl.weekday()]
 
 
+def _gabung_nama(nama_list: list) -> str:
+    """'<b>A</b> & <b>B</b>' — dipakai saat lebih dari satu orang libur di hari yang sama."""
+    tebal = [f"<b>{n}</b>" for n in nama_list if n]
+    if not tebal:
+        return ""
+    if len(tebal) == 1:
+        return tebal[0]
+    return ", ".join(tebal[:-1]) + " & " + tebal[-1]
+
+
 def _teks_libur_channel(nama: str, besok_hari: str | None = None) -> str:
-    """Teks pengumuman libur di channel, versi ramah + emoticon rebahan pantai."""
+    """Teks pengumuman libur di channel (satu nama)."""
+    return _teks_libur_channel_multi([nama], besok_hari)
+
+
+def _teks_libur_channel_multi(nama_list: list, besok_hari: str | None = None) -> str:
+    """Teks pengumuman libur di channel; mendukung beberapa nama sekaligus."""
+    gabung = _gabung_nama(nama_list)
+    if not gabung:
+        return ""
     if besok_hari:
-        return (f"🌴 Besok {besok_hari} <b>{nama}</b> Libur, "
-                f"Semangat yah bestiii 😴🏖️🍹")
-    return f"🏖️ Hari ini <b>{nama}</b> Libur, Semangat yah bestiii 😴🏖️🍹"
+        return (f"🌙 Besok ({besok_hari}) {gabung} libur ✅\n"
+                f"Yang masuk besok: jangan tidur kemalaman, besok kalian yang jaga 💪")
+    return (f"🏖️ {gabung} libur hari ini ✅\n"
+            f"Yang masuk hari ini: semangat bestie, hari ini kalian yang diandalkan 💪")
 
 
-async def ganti_pesan_libur(bot: Bot, teks: str):
+def _teks_libur_tanggal(tanggal: str, besok_hari: str | None = None) -> str:
+    """Teks pengumuman channel berisi SEMUA karyawan yang libur pada tanggal itu."""
+    try:
+        rows = db.libur_hari(tanggal) or db.libur_tercatat(tanggal)
+    except Exception:  # noqa: BLE001
+        rows = []
+    return _teks_libur_channel_multi([r.get("full_name") or r.get("emp_id") for r in rows],
+                                     besok_hari)
+
+
+async def ganti_pesan_libur(bot: Bot, teks: str, senyap: bool = False):
     """Hapus pesan status libur sebelumnya di channel, lalu kirim yang baru."""
     lama = db.get_channel_libur()
     if lama and lama.get("channel_msg_id"):
@@ -265,7 +298,7 @@ async def ganti_pesan_libur(bot: Bot, teks: str):
             pass
         db.clear_channel_libur()
 
-    pesan = await kirim_channel(bot, teks)
+    pesan = await kirim_channel(bot, teks, senyap=senyap)
     return getattr(pesan, "message_id", None)
 
 
@@ -1220,14 +1253,19 @@ async def cb_menu_libur(cb: CallbackQuery) -> None:
     now = db.now_wib()
     tgl_ini = now.strftime("%Y-%m-%d")
     besok = now.date() + timedelta(days=1)
-    ini = db.libur_pada(tgl_ini)
-    esok = db.libur_pada(besok.strftime("%Y-%m-%d"))
+    ini = db.libur_hari(tgl_ini)
+    esok = db.libur_hari(besok.strftime("%Y-%m-%d"))
 
-    def status_tgl(data, kata):
-        if not data:
+    def status_tgl(rows, kata):
+        if not rows:
             return f"{kata}: <i>belum ada</i>"
-        tanda = " <i>(Anda)</i>" if data["emp_id"] == emp["emp_id"] else ""
-        return f"{kata}: <b>{data['full_name']}</b>{tanda}"
+        nama = []
+        for r in rows:
+            tebal = f"<b>{r['full_name']}</b>"
+            if r["emp_id"] == emp["emp_id"]:
+                tebal += " <i>(Anda)</i>"
+            nama.append(tebal)
+        return f"{kata}: " + ", ".join(nama)
 
     await _render(
         cb,
@@ -1235,7 +1273,7 @@ async def cb_menu_libur(cb: CallbackQuery) -> None:
         f"{GARIS}\n"
         f"{status_tgl(ini, 'Hari ini')}\n"
         f"{status_tgl(esok, 'Besok (' + nama_hari_id(besok) + ')')}\n\n"
-        "<i>Hanya 1 karyawan libur per hari.</i>\n"
+        f"<i>Maksimal {db.libur_maks_per_hari()} karyawan libur per hari.</i>\n"
         "Pilih menu:",
         kb,
     )
@@ -1268,15 +1306,18 @@ async def cb_libur_set(cb: CallbackQuery) -> None:
     d_str = target.strftime("%Y-%m-%d")
 
     # Sudah libur di tanggal itu? Tampilkan saja statusnya, tanpa tombol Iya.
-    sudah = db.libur_pada(d_str)
-    if sudah and sudah["emp_id"] == emp["emp_id"]:
+    milik_sendiri = db.emp_libur_pada(emp["emp_id"], d_str)
+    if milik_sendiri:
         await _render(cb, (f"Anda sudah tercatat libur pada <b>{d_str}</b> "
                            f"({nama_hari_id(target)})."),
                       kb_back("libur"))
         return
-    if sudah:
-        await _render(cb, (f"Tanggal {d_str} sudah dipakai <b>{sudah['full_name']}</b>.\n\n"
-                           "Aturan: <b>hanya 1 karyawan libur per hari</b>."),
+    batas = db.libur_maks_per_hari()
+    seharinya = db.libur_tercatat(d_str)
+    if len(seharinya) >= batas:
+        nama_lain = ", ".join(f"<b>{r['full_name']}</b>" for r in seharinya)
+        await _render(cb, (f"Tanggal {d_str} sudah dipakai {nama_lain}.\n\n"
+                           f"Aturan: <b>maksimal {batas} karyawan libur per hari</b>."),
                       kb_back("libur"))
         return
 
@@ -1327,14 +1368,13 @@ async def cb_libur_ya(cb: CallbackQuery) -> None:
     ok, pesan = db.catat_libur(emp["emp_id"], d_str, jenis)
 
     if ok:
-        nama = emp["full_name"]
         if mode == "today":
             db.set_status_libur(emp["emp_id"], d_str, "AKTIF_HARI_INI")
-            teks_channel = _teks_libur_channel(nama)
+            teks_channel = _teks_libur_tanggal(d_str)
             status_ch = "AKTIF_HARI_INI"
         else:
             db.set_status_libur(emp["emp_id"], d_str, "TERJADWAL_BESOK")
-            teks_channel = _teks_libur_channel(nama, besok_hari=nama_hari_id(target))
+            teks_channel = _teks_libur_tanggal(d_str, besok_hari=nama_hari_id(target))
             status_ch = "TERJADWAL_BESOK"
         msg_id = await ganti_pesan_libur(cb.bot, teks_channel)
         db.set_channel_libur(emp["emp_id"], d_str, status_ch, msg_id)
@@ -3650,12 +3690,12 @@ async def cb_admin_home(cb: CallbackQuery, state: FSMContext) -> None:
         ("📊 Ringkasan", "admin:ringkasan", "📝 Input Manual", "admin:input_manual"),
         ("💰 GAJI", "admin:slip_list", "👥 Karyawan", "admin:karyawan"),
         ("📈 Laporan", "admin:laporan", "⚙️ Setting", "admin:setting"),
-        ("📋 Jadwal Tugas", "admin:jadwal", "📣 Notice & Tugas", "admin:notice"),
+        ("📣 Broadcast Channel", "admin:jadwal"),
         ("🔄⚙️ Sistem", "admin:sistem"),
     ]
     kb = kb_dua_kolom(pasangan)
     kb.inline_keyboard.append([
-        InlineKeyboardButton(text="🍔 Menu Absen", callback_data="back:home"),
+        InlineKeyboardButton(text="🏠 Menu Utama", callback_data="back:home"),
     ])
     today_str = db.now_wib().strftime("%Y-%m-%d")
     with db.get_conn() as conn:
@@ -6173,29 +6213,67 @@ def bonus_per_jenis(bulan: str) -> dict:
 
 
 def bonus_berjalan_per_jenis() -> dict:
-    """Bonus DINAMIS (saldo berjalan) dipisah OnTime & GerCep.
+    """Bonus DINAMIS (saldo berjalan) dipisah OnTime, GerCep, dan manual.
 
-    Saldo karyawan tidak menyimpan rincian per jenis. Rinciannya dihitung:
-      entri positif per jenis  −  bagian yang sudah direset lewat gajian.
-    Reset dicatat di payrolls (total_bonus) saat slip diterima; porsi tiap
-    jenis di slip itu diambil dari ledger yang masuk ke slip tersebut.
-    Sisa itulah yang tampil — sama dengan semangat saldo berjalan.
+    Sumber kebenaran adalah `employees.bonus_balance` (sudah konsisten dengan
+    SUM(bonus_ledger.amount)). Rincian per jenis hanya dihitung dari entri
+    positif SESUDAH payroll_reset terakhir, karena entri sebelum reset sudah
+    dibayar lewat gajian. Sisanya adalah bonus manual/penyesuaian.
+
+    Satu query agregat untuk semua karyawan (tanpa N+1).
     """
-    hasil = {"ontime": [], "gercep": []}
+    hasil = {"ontime": [], "gercep": [], "manual": [], "total": [], "nol": []}
     with db.get_conn() as conn:
-        for kunci, entry in JENIS_BONUS.items():
-            rows = conn.execute(
-                """SELECT e.full_name,
-                          COALESCE(SUM(CASE WHEN b.amount > 0 THEN b.amount END),0)
-                          - COALESCE(SUM(CASE WHEN b.entry_type = 'payroll_slip'
-                                              THEN -b.amount END),0) AS metric
-                   FROM bonus_ledger b JOIN employees e ON e.emp_id = b.emp_id
-                   WHERE b.entry_type IN (?, 'payroll_reset')
-                   GROUP BY e.emp_id, e.full_name
-                   HAVING metric > 0
-                   ORDER BY metric DESC, e.full_name ASC""",
-                (entry,)).fetchall()
-            hasil[kunci] = [dict(r) for r in rows]
+        rows = conn.execute(
+            """WITH batas AS (
+                   SELECT emp_id, COALESCE(MAX(id),0) AS id
+                   FROM bonus_ledger
+                   WHERE entry_type = 'payroll_reset'
+                   GROUP BY emp_id
+               )
+               SELECT e.emp_id, e.full_name,
+                      COALESCE(e.bonus_balance,0) AS saldo,
+                      COALESCE(SUM(CASE WHEN b.entry_type = 'early_arrival'
+                                         AND b.amount > 0
+                                         AND b.id > COALESCE(bt.id,0)
+                                        THEN b.amount ELSE 0 END),0) AS ontime,
+                      COALESCE(SUM(CASE WHEN b.entry_type = 'first_arrival'
+                                         AND b.amount > 0
+                                         AND b.id > COALESCE(bt.id,0)
+                                        THEN b.amount ELSE 0 END),0) AS gercep,
+                      (SELECT COUNT(*) FROM bonus_ledger b2
+                        WHERE b2.emp_id = e.emp_id) AS n_ledger
+               FROM employees e
+               LEFT JOIN batas bt ON bt.emp_id = e.emp_id
+               LEFT JOIN bonus_ledger b ON b.emp_id = e.emp_id
+               WHERE e.is_active = 1 AND e.role = 'karyawan'
+                 AND COALESCE(e.bonus_balance,0) >= 0
+               GROUP BY e.emp_id, e.full_name, e.bonus_balance, bt.id""").fetchall()
+    for r in rows:
+        saldo = int(r["saldo"] or 0)
+        punya_ledger = int(r["n_ledger"] or 0) > 0
+        # Tampilkan hanya yang bersaldo positif atau pernah punya entri ledger.
+        # Karyawan aktif bersaldo 0 tanpa ledger sama sekali tetap disembunyikan.
+        if not (saldo > 0 or punya_ledger):
+            continue
+        ontime = int(r["ontime"] or 0)
+        gercep = int(r["gercep"] or 0)
+        # Sisa = bonus manual/penyesuaian. Bisa negatif bila ada koreksi
+        # pengurangan; tetap disertakan agar total rincian = saldo.
+        manual = saldo - (ontime + gercep)
+        dasar = {"emp_id": r["emp_id"], "full_name": r["full_name"]}
+        if ontime > 0:
+            hasil["ontime"].append(dict(dasar, metric=ontime))
+        if gercep > 0:
+            hasil["gercep"].append(dict(dasar, metric=gercep))
+        if manual != 0:
+            hasil["manual"].append(dict(dasar, metric=manual))
+        hasil["total"].append(dict(dasar, metric=saldo))
+        if saldo == 0:
+            hasil["nol"].append(dict(dasar, metric=0))
+    for kunci in ("ontime", "gercep", "manual", "total"):
+        hasil[kunci].sort(key=lambda x: (-x["metric"], x["full_name"]))
+    hasil["nol"].sort(key=lambda x: x["full_name"])
     return hasil
 
 
@@ -6338,15 +6416,29 @@ async def cb_rank_bonus_menu(cb: CallbackQuery) -> None:
 
 def _teks_rank_bonus_berjalan() -> str:
     d = bonus_berjalan_per_jenis()
-    return "\n".join([
+    baris = [
         "<b>🏅 Ranking Bonus Berjalan</b>",
         GARIS,
         f"<b>1️⃣ {LABEL_BONUS['ontime']}</b>", _tabel_bonus(d["ontime"]),
         "",
         f"<b>2️⃣ {LABEL_BONUS['gercep']}</b>", _tabel_bonus(d["gercep"]),
-        "",
-        "<i>Saldo bonus berjalan — berkurang saat gajian diambil.</i>",
-    ])
+    ]
+    if d["manual"]:
+        baris += [
+            "",
+            "<b>3️⃣ Bonus lain / manual</b>", _tabel_bonus(d["manual"]),
+        ]
+    if d["nol"]:
+        nol_baris = [f"• {r['full_name']} — {fmt_rp(r['metric'])}" for r in d["nol"]]
+        baris += [
+            "",
+            "<b>Saldo 0 (sudah diambil)</b>", "\n".join(nol_baris),
+        ]
+    total = sum(r["metric"] for r in d["total"])
+    if d["total"]:
+        baris += ["", f"Total bonus berjalan: {fmt_rp(total)}"]
+    baris += ["", "<i>Saldo bonus berjalan — berkurang saat gajian diambil.</i>"]
+    return "\n".join(baris)
 
 
 def _kb_rank_bonus_berjalan() -> InlineKeyboardMarkup:
@@ -6909,27 +7001,28 @@ async def cb_rank_show(cb: CallbackQuery) -> None:
 async def _render_libur_admin(cb: CallbackQuery) -> None:
     hari = db.now_wib().strftime("%Y-%m-%d")
     besok = (db.now_wib().date() + timedelta(days=1)).strftime("%Y-%m-%d")
-    ini = db.libur_pada(hari)
-    esok = db.libur_pada(besok)
+    ini = db.libur_hari(hari)
+    esok = db.libur_hari(besok)
     bulan = db.libur_bulan(db.now_wib().strftime("%Y-%m"))
 
-    def baris(tgl, data):
-        if not data:
+    def baris(tgl, data_list):
+        if not data_list:
             return f"• <code>{tgl}</code> — <i>belum ada</i>"
-        return (f"• <code>{tgl}</code> — <b>{data['full_name'] or data['emp_id']}</b>"
-                f" ({data['emp_id']})")
+        nama = ", ".join(f"<b>{d['full_name'] or d['emp_id']}</b> ({d['emp_id']})"
+                         for d in data_list)
+        return f"• <code>{tgl}</code> — {nama}"
 
     teks = ("<b>🏖️ Libur Karyawan</b>\n"
             f"{GARIS}\n"
             f"{baris(hari, ini)}\n"
             f"{baris(besok, esok)}\n\n"
-            f"<i>Aturan: hanya 1 karyawan libur per hari.</i>\n"
+            f"<i>Aturan: maksimal {db.libur_maks_per_hari()} karyawan libur per hari.</i>\n"
             f"Libur bulan ini: <b>{len(bulan)}</b> hari terisi")
 
     rows = [[InlineKeyboardButton(text="➕ Input Libur", callback_data="admin:libur_baru")]]
-    # koreksi cepat: hapus libur hari ini/besok
-    for data, label in ((ini, "hari ini"), (esok, "besok")):
-        if data:
+    # koreksi cepat: hapus libur hari ini/besok (bisa lebih dari satu orang)
+    for data_list, label in ((ini, "hari ini"), (esok, "besok")):
+        for data in data_list:
             rows.append([InlineKeyboardButton(
                 text=f"🗑️ Hapus libur {label} ({data['emp_id']})",
                 callback_data=f"admin:libur_hapus:{data['id']}")])
@@ -6954,11 +7047,11 @@ async def cb_libur_baru(cb: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     emps = db.list_employees(include_inactive=False)
     hari = db.now_wib().strftime("%Y-%m-%d")
-    terpakai = db.libur_pada(hari)
+    terpakai = {r["emp_id"] for r in db.libur_hari(hari)}
     rows = []
     for e in emps:
         tanda = ""
-        if terpakai and terpakai["emp_id"] == e["emp_id"]:
+        if e["emp_id"] in terpakai:
             tanda = " (sudah libur)"
         rows.append([InlineKeyboardButton(
             text=f"{e['emp_id']} · {e['full_name']}"[:32] + tanda,
@@ -8003,8 +8096,7 @@ async def _render_absen_manual(cb: CallbackQuery) -> None:
     baris = db.absen_satu_hari(hari)
     emps = db.list_employees(include_inactive=False)
     sudah = {r["emp_id"] for r in baris}
-    libur = db.libur_pada(hari)
-    libur_id = libur["emp_id"] if libur else ""
+    libur_ids = {r["emp_id"] for r in db.libur_hari(hari)}
     if baris:
         daftar = "\n".join(
             f"• <code>{r['check_in_time'][:5]}</code> <b>{r['full_name']}</b>"
@@ -8106,14 +8198,13 @@ async def cb_absen_manual_baru(cb: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     hari = db.now_wib().strftime("%Y-%m-%d")
     sudah = {r["emp_id"] for r in db.absen_satu_hari(hari)}
-    libur = db.libur_pada(hari)
-    libur_id = libur["emp_id"] if libur else ""
+    libur_ids = {r["emp_id"] for r in db.libur_hari(hari)}
     rows = []
     for e in db.list_employees(include_inactive=False):
         tanda = ""
         if e["emp_id"] in sudah:
             tanda = " • sudah absen"
-        elif e["emp_id"] == libur_id:
+        elif e["emp_id"] in libur_ids:
             tanda = " • libur"
         rows.append([InlineKeyboardButton(
             text=f"{e['emp_id']} · {e['full_name']}"[:38] + tanda,
@@ -8463,8 +8554,8 @@ async def cb_menu_lembur(cb: CallbackQuery) -> None:
                  "SALDO": "masuk saldo lembur"}.get(r["dibayar"], r["dibayar"])
         return f"{kata}: <b>lembur</b> <i>({bayar})</i>"
 
-    libur_hari = db.libur_pada(hari)
-    boleh_ganti = (libur_hari and libur_hari["emp_id"] == emp["emp_id"]
+    libur_saya = db.emp_libur_pada(emp["emp_id"], hari)
+    boleh_ganti = (bool(libur_saya)
                    and now.time() < time.fromisoformat(rules.get("batas_ganti") or "10:00:00"))
     await _render(
         cb,
@@ -8500,8 +8591,8 @@ async def cb_lembur_klik(cb: CallbackQuery) -> None:
         await _render(cb, (f"Anda sudah tercatat <b>lembur</b> pada <b>{d_str}</b> "
                            f"({nama_hari_id(target)})."), kb_back("menu:lembur"))
         return
-    libur = db.libur_pada(d_str)
-    if libur and libur["emp_id"] == emp["emp_id"]:
+    libur = db.emp_libur_pada(emp["emp_id"], d_str)
+    if libur:
         await _render(cb, (f"Anda tercatat <b>libur</b> pada {d_str}. "
                            "Gunakan tombol <b>🔁 Libur → Lembur</b> (khusus hari ini, "
                            f"sebelum {(rules.get('batas_ganti') or '10:00')[:5]} WIB)."),
@@ -8584,8 +8675,8 @@ async def cb_lembur_ganti(cb: CallbackQuery) -> None:
     hari = now.strftime("%Y-%m-%d")
     rules = db.get_lembur_rules()
     batas = (rules.get("batas_ganti") or "10:00")[:5]
-    libur = db.libur_pada(hari)
-    if not libur or libur["emp_id"] != emp["emp_id"]:
+    libur = db.emp_libur_pada(emp["emp_id"], hari)
+    if not libur:
         await _render(cb, f"Anda tidak tercatat libur hari ini ({hari}).",
                       kb_back("menu:lembur"))
         return
@@ -9015,22 +9106,45 @@ async def lembur_pengumuman_loop(bot: Bot) -> None:
             rules = db.get_lembur_rules()
             jam_tanya = rules.get("jam_tanya") or "21:00:00"
 
-            # 1) Rollover pengumuman lembur untuk hari ini (yang diajukan "besok")
-            if now.hour == 0 and now.minute < 2 and last_umum != hari:
+            # 1) Rollover pengumuman lembur untuk hari ini (catch-up, bukan hanya 00:00)
+            #    Penanda disimpan di database supaya restart siang hari tidak
+            #    mengumumkan ulang hal yang sama.
+            penanda_umum = f"lembur_umum_done:{hari}"
+            if last_umum != hari:
                 last_umum = hari
-                rows = db.lembur_hari(hari)
+                try:
+                    sudah_umum = bool(db.get_app_state(penanda_umum))
+                except Exception:  # noqa: BLE001
+                    sudah_umum = False
+                rows = [] if sudah_umum else db.lembur_hari(hari)
                 if rows and channel_aktif():
                     teks = _teks_status_lembur(hari)
-                    msg_id = await ganti_pesan_lembur(bot, teks)
+                    msg_id = await ganti_pesan_lembur(bot, teks,
+                                                      senyap=now.hour >= 2)
                     db.set_channel_libur(rows[0]["emp_id"], hari, "LEMBUR", msg_id,
                                          kunci="lembur")
-                    print(f"[lembur] umum {hari}: {len(rows)} orang", flush=True)
+                    print(f"[lembur] umum {hari} pukul {now.strftime('%H:%M')}: "
+                          f"{len(rows)} orang", flush=True)
+                    try:
+                        db.set_app_state(penanda_umum, db.now_str())
+                    except Exception:  # noqa: BLE001
+                        pass
 
-            # 2) Pertanyaan pembayaran pukul 21:00
+            # 2) Pertanyaan pembayaran pukul jam_tanya (21:00)
+            #    Dulu syaratnya harus PERSIS jam:21:00. Kalau box mati lampu
+            #    antara 21:00 dan 21:01, pertanyaan hilang selamanya dan admin
+            #    tidak pernah ditanya tunai/saldo. Sekarang: begitu jam lewat,
+            #    kirim (sekali saja per lemburnya, ditandai lewat asked_at).
             hm = jam_tanya[:5]
-            if now.strftime("%H:%M") == hm and last_tanya != hari:
-                last_tanya = hari
-                rows = db.lembur_menunggu_keputusan(hari)
+            kunci = f"{hari}:{hm}"
+            if last_tanya != kunci and now.strftime("%H:%M") >= hm:
+                last_tanya = kunci
+                # hanya yang belum pernah ditanya -> tidak dobel saat restart
+                rows = [r for r in db.lembur_menunggu_keputusan(hari)
+                        if not r.get("asked_at")]
+                if rows:
+                    print(f"[lembur] tanya pembayaran {hari} pukul "
+                          f"{now.strftime('%H:%M')}: {len(rows)} orang", flush=True)
                 for r in rows:
                     db.tandai_lembur_ditanya(r["id"])
                     await kirim_ke_admin(
@@ -9048,8 +9162,9 @@ async def lembur_pengumuman_loop(bot: Bot) -> None:
                                                   callback_data=f"lembur:bayar:SALDO:{r['id']}")],
                         ]),
                     )
-                if rows:
-                    print(f"[lembur] tanya pembayaran {hari}: {len(rows)} orang", flush=True)
+                if rows and now.strftime("%H:%M") > hm:
+                    print(f"[lembur] susulan: pertanyaan 21:00 baru dikirim "
+                          f"pukul {now.strftime('%H:%M')}", flush=True)
         except Exception as exc:  # noqa: BLE001
             print(f"[lembur] loop gagal: {exc}", flush=True)
 
@@ -9285,48 +9400,81 @@ async def pengingat_gajian_loop(bot: Bot) -> None:
         await asyncio.sleep(20)
         try:
             now = db.now_wib()
-            if not (now.hour == 18 and now.minute < 2):
-                continue
             hari_ini = now.strftime("%Y-%m-%d")
             if last_run == hari_ini:
                 continue
+            # Catch-up: kirim begitu pukul 18:00 lewat, walau box baru nyala jam 20:00.
+            # Pengingat gajian malam masih berguna sampai tengah malam; setelah
+            # lewat hari itu sudah tidak relevan.
+            if (now.hour, now.minute) < (18, 0):
+                continue
             last_run = hari_ini
+            # Penanda di database: restart service di hari yang sama tidak
+            # mengirim pengingat yang sama dua kali.
+            penanda = f"gajian_ingat_done:{hari_ini}"
+            try:
+                if db.get_app_state(penanda):
+                    continue
+            except Exception:  # noqa: BLE001
+                pass
             daftar = _siapa_gajian_tanggal(hari_ini)
             if not daftar:
-                print(f"[gajian] {hari_ini} 18:00 — tidak ada gajian hari ini", flush=True)
+                print(f"[gajian] {hari_ini} — tidak ada gajian hari ini", flush=True)
+                try:
+                    db.set_app_state(penanda, db.now_str())
+                except Exception:  # noqa: BLE001
+                    pass
                 continue
             teks = _teks_pengingat_gajian(daftar, hari_ini)
             kb = InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text="💰 Buka Menu GAJI", callback_data="admin:slip_list")
             ]])
             n = await kirim_ke_admin(bot, teks, kb)
-            print(f"[gajian] pengingat {hari_ini}: {len(daftar)} karyawan, "
-                  f"terkirim ke {n} admin", flush=True)
+            try:
+                db.set_app_state(penanda, db.now_str())
+            except Exception:  # noqa: BLE001
+                pass
+            print(f"[gajian] pengingat {hari_ini} pukul {now.strftime('%H:%M')}: "
+                  f"{len(daftar)} karyawan, terkirim ke {n} admin", flush=True)
         except Exception as exc:  # noqa: BLE001
             print(f"[gajian] loop error: {exc}", flush=True)
 
 
 async def libur_rollover_loop(bot: Bot) -> None:
-    """00:00 WIB: libur TERJADWAL_BESOK menjadi AKTIF_HARI_INI + umumkan di channel."""
+    """Ubah libur TERJADWAL_BESOK menjadi AKTIF_HARI_INI + umumkan di channel.
+
+    Catch-up: jalan begitu jam 00:00 lewat, BUKAN hanya pada menit 00:00-01:59.
+    Jadi kalau box mati lampu semalaman dan baru hidup pukul 03:00 (atau 23:00),
+    pengumuman tetap dikirim malam itu juga (senyap, tanpa bunyi notifikasi),
+    bukan hilang selamanya. `last_run` in-memory hanya mencegah dobel dalam satu
+    proses; setelah restart, libur hari itu sudah AKTIF_HARI_INI sehingga
+    libur_terjadwal_semua() kosong dan tidak ada kiriman ulang.
+    """
     last_run = ""
     while True:
         await asyncio.sleep(20)
-        now = db.now_wib()
-        if not (now.hour == 0 and now.minute < 2):
-            continue
-        hari_ini = now.strftime("%Y-%m-%d")
-        if last_run == hari_ini:
-            continue
-        last_run = hari_ini
         try:
-            jadwal = db.libur_terjadwal(hari_ini)
+            now = db.now_wib()
+            hari_ini = now.strftime("%Y-%m-%d")
+            if last_run == hari_ini:
+                continue
+            if not channel_aktif():
+                continue
+            last_run = hari_ini
+            jadwal = db.libur_terjadwal_semua(hari_ini)
             if not jadwal:
                 continue
-            db.set_status_libur(jadwal["emp_id"], hari_ini, "AKTIF_HARI_INI")
-            teks = _teks_libur_channel(jadwal['full_name'] or jadwal['emp_id'])
-            msg_id = await ganti_pesan_libur(bot, teks)
-            db.set_channel_libur(jadwal["emp_id"], hari_ini, "AKTIF_HARI_INI", msg_id)
-            print(f"[libur] rollover {hari_ini}: {jadwal['emp_id']} diumumkan", flush=True)
+            for satu in jadwal:
+                db.set_status_libur(satu["emp_id"], hari_ini, "AKTIF_HARI_INI")
+            # Pagi/malam: kirim biasa. Lewat tengah malam jauh (mis. baru nyala
+            # 03:00) tetap dikirim, tapi senyap supaya tidak membangunkan toko.
+            senyap = now.hour >= 2
+            teks = _teks_libur_tanggal(hari_ini)
+            msg_id = await ganti_pesan_libur(bot, teks, senyap=senyap)
+            db.set_channel_libur(jadwal[0]["emp_id"], hari_ini, "AKTIF_HARI_INI", msg_id)
+            nama_roll = ", ".join(j["emp_id"] for j in jadwal)
+            print(f"[libur] rollover {hari_ini} pukul {now.strftime('%H:%M')}: "
+                  f"{nama_roll} diumumkan (senyap={senyap})", flush=True)
         except Exception as exc:  # noqa: BLE001
             print(f"[libur] rollover gagal: {exc}", flush=True)
 

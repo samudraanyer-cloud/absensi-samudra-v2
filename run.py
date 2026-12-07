@@ -25,6 +25,24 @@ TOKEN_VALID = (bool(BOT_TOKEN) and BOT_TOKEN != "ISI_BOT_TOKEN_ANDA"
                and ":" in BOT_TOKEN)
 
 
+async def aman(loop_fn, nama: str, bot: Bot) -> None:
+    """Jalankan loop latar; kalau mati karena error tak terduga, hidupkan lagi.
+
+    Loop yang berhenti diam-diam adalah kegagalan senyap: tidak ada alarm, tapi
+    pengumuman libur/rekap/gajian tidak pernah terkirim lagi sampai box di-reboot.
+    """
+    while True:
+        try:
+            await loop_fn(bot)
+            print(f"[loop:{nama}] berhenti sendiri — dijalankan ulang", flush=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            print(f"[loop:{nama}] mati: {type(exc).__name__}: {exc} — "
+                  "dijalankan ulang 60 detik lagi", flush=True)
+            await asyncio.sleep(60)
+
+
 async def main() -> None:
     db.init_db(admin_telegram_id=ADMIN_TG_ID)
     try:
@@ -77,14 +95,14 @@ async def main() -> None:
     await asyncio.gather(
         server.serve(),
         dp.start_polling(bot),
-        channel_rekap_loop(bot),
-        libur_rollover_loop(bot),
-        lembur_pengumuman_loop(bot),
-        pengingat_gajian_loop(bot),
-        tutup_toko.tutup_loop(bot),
-        jadwal_tugas.jadwal_loop(bot),
-        notice.notice_loop(bot),
-        pembersih_channel.bersih_loop(bot),
+        aman(channel_rekap_loop, "rekap", bot),
+        aman(libur_rollover_loop, "libur-rollover", bot),
+        aman(lembur_pengumuman_loop, "lembur-pengumuman", bot),
+        aman(pengingat_gajian_loop, "gajian", bot),
+        aman(tutup_toko.tutup_loop, "tutup-toko", bot),
+        aman(jadwal_tugas.jadwal_loop, "jadwal-tugas", bot),
+        aman(notice.notice_loop, "notice", bot),
+        aman(pembersih_channel.bersih_loop, "pembersih", bot),
     )
 
 

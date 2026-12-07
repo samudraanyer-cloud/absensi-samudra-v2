@@ -31,6 +31,8 @@ router + loop-nya.
 from __future__ import annotations
 
 import asyncio
+import re
+import time
 from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -45,6 +47,11 @@ router = Router()
 JAM_KIRIM = (20, 59)          # cadangan bila baris aturan tidak ada
 LABEL_JADWAL = "21.00"
 KEY_ATURAN = "tutup_toko"
+
+# Sisa materai yang wajib ditulis tiap tutup toko. Di bawah ambang ini,
+# laporan mengingatkan menyisakan uang untuk beli materai besok pagi.
+AMBANG_MATERAI = 15
+UANG_SIMPAN_MATERAI = "300rb"
 
 
 def jam_kirim() -> Optional[Tuple[int, int]]:
@@ -69,6 +76,14 @@ def jam_kirim() -> Optional[Tuple[int, int]]:
         print(f"[tutup-toko] baca jam aturan gagal: {exc}", flush=True)
     return JAM_KIRIM
 
+def label_jadwal() -> str:
+    """Label "HH.MM" dari jam kirim aktif; fallback LABEL_JADWAL bila None."""
+    jadwal = jam_kirim()
+    if not jadwal:
+        return LABEL_JADWAL
+    jam, menit = jadwal
+    return f"{jam:02d}.{menit:02d}"
+
 # label pendek supaya tombol tidak melebar
 ITEMS: List[Tuple[str, str]] = [
     ("laminating", "Laminating"),
@@ -88,6 +103,47 @@ def _normal(status: Any) -> str:
     """Terima status lama 'teknisi' sebagai 'dipakai'."""
     s = str(status or "")
     return STATUS_LAMA.get(s, s)
+
+
+# ------------------------------------------------ konfirmasi ketuk dua kali
+_KONFIRMASI: dict[tuple, float] = {}   # (tutup_id, item, status, user_id) -> waktu
+KONFIRMASI_DETIK = 30
+
+
+def _bersihkan_konfirmasi(sekarang: float) -> None:
+    """Buang entri kedaluwarsa; sisakan paling banyak 200 entri terbaru."""
+    for kunci, waktu in list(_KONFIRMASI.items()):
+        if sekarang - waktu > KONFIRMASI_DETIK:
+            _KONFIRMASI.pop(kunci, None)
+    if len(_KONFIRMASI) > 200:
+        urut = sorted(_KONFIRMASI.items(), key=lambda x: x[1])
+        for kunci, _waktu in urut[: len(_KONFIRMASI) - 200]:
+            _KONFIRMASI.pop(kunci, None)
+
+
+def _perlu_konfirmasi(tutup_id: int, item: str, status: str, user_id: Any) -> bool:
+    """True = minta konfirmasi dulu; False = boleh langsung dicatat.
+
+    Ketukan pertama menyimpan waktu; ketukan kedua pada kunci yang sama dalam
+    KONFIRMASI_DETIK mengembalikan False dan menghapus kunci.
+    """
+    sekarang = time.monotonic()
+    _bersihkan_konfirmasi(sekarang)
+    kunci = (tutup_id, item, status, user_id)
+    waktu = _KONFIRMASI.get(kunci)
+    if waktu is None or sekarang - waktu > KONFIRMASI_DETIK:
+        _KONFIRMASI[kunci] = sekarang
+        _bersihkan_konfirmasi(sekarang)
+        return True
+    _KONFIRMASI.pop(kunci, None)
+    return False
+
+
+def _teks_konfirmasi(item: str, status: str) -> str:
+    label = LABEL_ITEM.get(item, item)
+    if status == "sudah":
+        return f"Yakin {label} sudah DIMATIKAN?\nKetuk sekali lagi untuk mencatat."
+    return f"Yakin {label} masih DIPAKAI?\nKetuk sekali lagi untuk mencatat."
 
 HARI = ("Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu")
 BULAN = ("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
@@ -120,6 +176,11 @@ CREATE TABLE IF NOT EXISTS tutup_toko_item (
 def init_db() -> None:
     with db.get_conn() as conn:
         conn.executescript(SKEMA)
+        # kolom materai ditambahkan pada DB lama (tanpa migrasi destruktif)
+        kol = {r["name"] for r in conn.execute("PRAGMA table_info(tutup_toko)")}
+        if "materai" not in kol:
+            conn.execute("ALTER TABLE tutup_toko ADD COLUMN materai INTEGER")
+            conn.commit()
 
 
 def sudah_kirim(tanggal: str, shop_code: str) -> bool:
@@ -209,6 +270,53 @@ def lengkap(items: Dict[str, Dict[str, Any]]) -> bool:
     return all(k in items for k, _l in ITEMS)
 
 
+def siap_lapor(pesan: Dict[str, Any], items: Dict[str, Dict[str, Any]]) -> bool:
+    """Semua alat sudah dicentang DAN angka materai sudah diisi."""
+    return lengkap(items) and pesan.get("materai") is not None
+
+
+def simpan_materai(tutup_id: int, jumlah: int) -> None:
+    init_db()
+    with db.get_conn() as conn:
+        conn.execute("UPDATE tutup_toko SET materai = ? WHERE id = ?",
+                     (int(jumlah), tutup_id))
+
+
+# --- penanda "sedang menunggu angka materai" per karyawan (di app_state)
+def kunci_tunggu(tg_id: int) -> str:
+    return f"tutup_materai:{int(tg_id)}"
+
+
+def tunggu_materai(tg_id: int, tutup_id: int) -> None:
+    db.set_app_state(kunci_tunggu(tg_id), str(int(tutup_id)))
+
+
+def ambil_tunggu(tg_id: int) -> Optional[int]:
+    nilai = db.get_app_state(kunci_tunggu(tg_id))
+    try:
+        return int(nilai) if nilai else None
+    except (TypeError, ValueError):
+        return None
+
+
+def hapus_tunggu(tg_id: int) -> None:
+    db.hapus_app_state(kunci_tunggu(tg_id))
+
+
+def angka_materai(teks: str) -> Optional[int]:
+    """Ambil angka materai dari ketikan bebas: '10', 'sisa 10 pcs'."""
+    if not teks:
+        return None
+    m = re.search(r"\d+", str(teks).replace(".", "").replace(",", ""))
+    if not m:
+        return None
+    try:
+        n = int(m.group(0))
+    except ValueError:
+        return None
+    return n if 0 <= n <= 100000 else None
+
+
 def pencatat(items: Dict[str, Dict[str, Any]]) -> str:
     nama: List[str] = []
     for k, _l in ITEMS:
@@ -230,8 +338,9 @@ def _judul_tanggal(tanggal: str) -> str:
 
 def render(pesan: Dict[str, Any], items: Dict[str, Dict[str, Any]]) -> str:
     nama_toko = pesan.get("shop_name") or pesan.get("shop_code") or "-"
+    materai = pesan.get("materai")
 
-    if lengkap(items):
+    if lengkap(items) and materai is not None:
         jam = max((v.get("at") or "") for v in items.values()) or "--:--"
         jam = jam.replace(":", ".")
         sudah: List[str] = []
@@ -248,16 +357,43 @@ def render(pesan: Dict[str, Any], items: Dict[str, Dict[str, Any]]) -> str:
             baris.append(f"Masih dipakai: {', '.join(dipakai)}")
         else:
             baris.append("Semua alat sudah mati")
+        if int(materai) < AMBANG_MATERAI:
+            baris.append(f"Sisa materai : {int(materai)}pcs, sisakan uang "
+                         f"{UANG_SIMPAN_MATERAI} beli materai besok pagi ✅")
+        else:
+            baris.append(f"Sisa materai : {int(materai)}pcs ✅")
         baris.append("")
         baris.append(f"Dicentang {pencatat(items)}")
+        return "\n".join(baris)
+
+    if lengkap(items):
+        # semua alat beres, tinggal angka materai (wajib diketik)
+        jam = max((v.get("at") or "") for v in items.values()) or "--:--"
+        jam = jam.replace(":", ".")
+        dipakai = [_normal((items.get(k) or {}).get("status")) == "dipakai"
+                   for k, _l in ITEMS]
+        baris = [f"✅ <b>{nama_toko}</b> — semua alat beres · {jam}", ""]
+        baris.append("Sudah mati: " + ", ".join(
+            l for (k, l) in ITEMS if _normal((items.get(k) or {}).get("status")) != "dipakai"))
+        sisa_dipakai = [l for (k, l) in ITEMS
+                        if _normal((items.get(k) or {}).get("status")) == "dipakai"]
+        if sisa_dipakai:
+            baris.append("Masih dipakai: " + ", ".join(sisa_dipakai))
+        baris += ["", f"📄 <b>Materai : sisa berapa pcs?</b>",
+                  f"<i>Ketik angkanya di chat ini — wajib diisi.</i>"]
+        if int(materai or 0) and materai is not None:
+            baris.append(f"Tercatat: {int(materai)}pcs")
         return "\n".join(baris)
 
     # belum lengkap: judul + ajakan singkat; daftar item ada di tombol
     return (
         f"🔒 <b>Tutup {nama_toko}</b>\n"
         f"Semua alat sudah dimatikan?\n\n"
-        f'Tekan ✅ kalau sudah mati, tekan "dipakai" kalau masih dipakai.'
+        f'Tekan ✅ kalau sudah mati, tekan "dipakai" kalau masih dipakai.\n\n'
+        f"📄 <b>Materai : sisa berapa?</b> — wajib ditulis angkanya setelah "
+        f"semua alat dicentang."
     )
+
 
 
 def keyboard(tutup_id: int, items: Dict[str, Dict[str, Any]]) -> InlineKeyboardMarkup:
@@ -266,14 +402,86 @@ def keyboard(tutup_id: int, items: Dict[str, Dict[str, Any]]) -> InlineKeyboardM
         return InlineKeyboardMarkup(inline_keyboard=[])
     rows: List[List[InlineKeyboardButton]] = []
     for k, label in ITEMS:
-        kini = _normal((items.get(k) or {}).get("status"))
-        tanda = "✅" if kini == "sudah" else ("❗" if kini == "dipakai" else "⬜")
         rows.append([
-            InlineKeyboardButton(text=f"{tanda} {label}", callback_data="tt:noop"),
+            # Nama alat = label saja (tanpa penanda keadaan): kolom kanannya
+            # sudah mengurus status lewat tombol ✅ / dipakai.
+            InlineKeyboardButton(text=label, callback_data="tt:noop"),
             InlineKeyboardButton(text="✅", callback_data=f"tt:{tutup_id}:{k}:sudah"),
             InlineKeyboardButton(text="dipakai", callback_data=f"tt:{tutup_id}:{k}:dipakai"),
         ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def kirim_tanya_materai(bot: Bot, chat_id: int, pesan: Dict[str, Any],
+                              items: Dict[str, Dict[str, Any]]) -> None:
+    """Setelah semua alat dicentang: sunting pesan jadi ajakan tulis materai.
+
+    Tombol checklist dihapus (semua sudah beres) dan karyawan diminta
+    mengetik sisa materai di chat. Penanda tunggu disimpan per karyawan yang
+    terakhir mencentang.
+    """
+    msg_id = pesan.get("msg_id")
+    try:
+        await bot.edit_message_text(
+            chat_id=chat_id, message_id=int(msg_id),
+            text=render(pesan, items),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+            parse_mode="HTML")
+    except Exception as exc:  # noqa: BLE001
+        if "not modified" not in str(exc).lower():
+            print(f"[tutup-toko] edit tanya materai gagal: {exc}", flush=True)
+    await bot.send_message(
+        chat_id,
+        "📄 Sekarang ketik <b>sisa materai</b> (angka saja, contoh <code>10</code>). "
+        "Wajib diisi sebelum laporan ditutup.",
+        parse_mode="HTML")
+
+
+@router.message(F.text)
+async def ketikan_materai(message: Message) -> None:
+    """Angka sisa materai yang diketik setelah semua alat dicentang."""
+    tutup_id = ambil_tunggu(message.from_user.id)
+    if not tutup_id:
+        return                # bukan untuk fitur ini -> biarkan handler lain
+    pesan = ambil(tutup_id)
+    if not pesan:
+        hapus_tunggu(message.from_user.id)
+        return
+    items = ambil_item(tutup_id)
+    if not lengkap(items):
+        hapus_tunggu(message.from_user.id)
+        return
+    angka = angka_materai(message.text or "")
+    if angka is None:
+        await message.answer("Isinya harus <b>angka</b> ya, contoh <code>10</code>. "
+                             "Coba ketik lagi.", parse_mode="HTML")
+        return
+
+    emp = db.get_employee_by_tg(message.from_user.id)
+    nama = (emp or {}).get("full_name") or message.from_user.full_name or "-"
+    simpan_materai(tutup_id, angka)
+    hapus_tunggu(message.from_user.id)
+    baru = ambil(tutup_id) or pesan
+
+    chat_id = getattr(getattr(message, "chat", None), "id", None) or CHANNEL_ID
+    msg_id = baru.get("msg_id") or getattr(message, "message_id", None)
+    try:
+        await message.bot.edit_message_text(
+            chat_id=chat_id, message_id=int(msg_id),
+            text=render(baru, ambil_item(tutup_id)),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+            parse_mode="HTML")
+    except Exception as exc:  # noqa: BLE001
+        if "not modified" not in str(exc).lower():
+            print(f"[tutup-toko] edit laporan gagal: {exc}", flush=True)
+    if angka < AMBANG_MATERAI:
+        await message.answer(
+            f"✅ Tercatat: sisa <b>{angka}pcs</b> — di bawah {AMBANG_MATERAI}. "
+            f"Sisakan uang {UANG_SIMPAN_MATERAI} untuk beli materai besok pagi.",
+            parse_mode="HTML")
+    else:
+        await message.answer(f"✅ Tercatat: sisa <b>{angka}pcs</b> — masih aman.",
+                             parse_mode="HTML")
 
 
 # ---------------------------------------------------------------- loop
@@ -357,6 +565,11 @@ async def cb_tandai(cb: CallbackQuery) -> None:
         return
 
     hapus_baris = False
+    if status in ("sudah", "dipakai"):
+        if _perlu_konfirmasi(tutup_id, item, status, cb.from_user.id):
+            await cb.answer(_teks_konfirmasi(item, status), show_alert=True)
+            return
+
     if status == "putar":
         kini = _normal((ambil_item(tutup_id).get(item) or {}).get("status"))
         if kini == "sudah":
@@ -386,9 +599,14 @@ async def cb_tandai(cb: CallbackQuery) -> None:
             print(f"[tutup-toko] edit gagal: {exc}", flush=True)
 
     if lengkap(items):
-        await cb.answer("Toko sudah tutup — semua tercatat")
+        await cb.answer("Semua alat tercatat — sekarang isi sisa materai")
     elif hapus_baris:
         await cb.answer(f"{LABEL_ITEM[item]}: belum dicek")
     else:
         kata = {"sudah": "sudah mati ✅", "dipakai": "dipakai"}
         await cb.answer(f"{LABEL_ITEM[item]}: {kata[status]}")
+
+    # semua alat beres & angka materai belum ada -> minta ketik angkanya
+    if lengkap(items) and pesan.get("materai") is None:
+        tunggu_materai(cb.from_user.id, tutup_id)
+        await kirim_tanya_materai(cb.bot, chat_id, pesan, items)

@@ -3565,16 +3565,20 @@ def set_status_libur(emp_id: str, tanggal: str, status: str) -> None:
         conn.commit()
 
 
-def libur_terjadwal(tanggal: str) -> Optional[Dict[str, Any]]:
-    """Libur yang dijadwalkan (TERJADWAL_BESOK) untuk tanggal tertentu."""
+def libur_terjadwal_semua(tanggal: str) -> List[Dict[str, Any]]:
+    """Semua libur berstatus TERJADWAL_BESOK pada tanggal itu (bisa lebih dari satu)."""
     with get_conn() as conn:
-        row = conn.execute(
+        return [dict(r) for r in conn.execute(
             """SELECT l.id, l.emp_id, l.leave_date, l.leave_type, l.status, e.full_name
                FROM leaves l LEFT JOIN employees e ON e.emp_id = l.emp_id
                WHERE l.leave_date = ? AND l.status = 'TERJADWAL_BESOK'
-               ORDER BY l.id LIMIT 1""", (tanggal,)
-        ).fetchone()
-    return dict(row) if row else None
+               ORDER BY l.id""", (tanggal,)).fetchall()]
+
+
+def libur_terjadwal(tanggal: str) -> Optional[Dict[str, Any]]:
+    """Libur yang dijadwalkan (TERJADWAL_BESOK) untuk tanggal tertentu (yang pertama)."""
+    rows = libur_terjadwal_semua(tanggal)
+    return rows[0] if rows else None
 
 
 def riwayat_libur_emp(emp_id: str, limit: int = 30) -> List[Dict[str, Any]]:
@@ -3647,6 +3651,43 @@ def clear_channel_libur(kunci: str = "libur") -> None:
             pass
 
 
+def libur_maks_per_hari() -> int:
+    """Batas jumlah karyawan yang boleh libur pada satu hari (default 2)."""
+    try:
+        n = int(get_app_state("libur_maks_per_hari") or 2)
+    except (TypeError, ValueError):
+        n = 2
+    return max(1, n)
+
+
+def set_libur_maks_per_hari(n: int) -> None:
+    set_app_state("libur_maks_per_hari", str(max(1, int(n))))
+
+
+def libur_tercatat(tanggal: str) -> List[Dict[str, Any]]:
+    """Semua catatan libur pada tanggal itu, termasuk karyawan nonaktif.
+
+    Dipakai untuk menghitung aturan batas libur per hari, supaya karyawan yang
+    baru dinonaktifkan tetap terhitung pada hari yang sama.
+    """
+    with get_conn() as conn:
+        return [dict(r) for r in conn.execute(
+            """SELECT l.id, l.emp_id, l.leave_date, l.status, e.full_name
+               FROM leaves l LEFT JOIN employees e ON e.emp_id = l.emp_id
+               WHERE l.leave_date = ? ORDER BY l.id""", (tanggal,)).fetchall()]
+
+
+def emp_libur_pada(emp_id: str, tanggal: str) -> Optional[Dict[str, Any]]:
+    """Catatan libur milik satu karyawan pada tanggal tertentu (None bila tidak libur)."""
+    with get_conn() as conn:
+        row = conn.execute(
+            """SELECT l.id, l.emp_id, l.leave_date, l.leave_type, l.status, e.full_name
+               FROM leaves l LEFT JOIN employees e ON e.emp_id = l.emp_id
+               WHERE l.leave_date = ? AND l.emp_id = ? LIMIT 1""", (tanggal, emp_id)
+        ).fetchone()
+    return dict(row) if row else None
+
+
 def libur_pada(tanggal: str) -> Optional[Dict[str, Any]]:
     """Siapa yang libur pada tanggal itu. Aturan: maksimal 1 karyawan per hari."""
     with get_conn() as conn:
@@ -3679,14 +3720,18 @@ def catat_libur(emp_id: str, tanggal: str, leave_type: str = "other"
     except (TypeError, ValueError):
         return False, "Tanggal harus berformat YYYY-MM-DD (contoh 2026-11-27)."
 
-    sudah = libur_pada(tanggal)
-    if sudah:
-        if sudah["emp_id"] == emp_id:
-            return False, (f"{emp['full_name']} sudah tercatat libur pada "
-                           f"{tanggal} — tidak perlu diinput lagi.")
-        return False, (f"Tanggal {tanggal} sudah dipakai <b>{sudah['full_name']}</b> "
-                       f"({sudah['emp_id']}).\n\n"
-                       "Aturan: <b>hanya 1 karyawan libur per hari</b>. "
+    milik_sendiri = emp_libur_pada(emp_id, tanggal)
+    if milik_sendiri:
+        return False, (f"{emp['full_name']} sudah tercatat libur pada "
+                       f"{tanggal} — tidak perlu diinput lagi.")
+
+    batas = libur_maks_per_hari()
+    seharinya = libur_tercatat(tanggal)
+    if len(seharinya) >= batas:
+        nama_lain = ", ".join(f"<b>{r['full_name'] or r['emp_id']}</b>"
+                              for r in seharinya)
+        return False, (f"Tanggal {tanggal} sudah dipakai {nama_lain}.\n\n"
+                       f"Aturan: <b>maksimal {batas} karyawan libur per hari</b>. "
                        "Pilih tanggal lain, atau hapus libur yang lama dulu.")
 
     status = "AKTIF_HARI_INI" if tanggal == now_wib().strftime("%Y-%m-%d") \
