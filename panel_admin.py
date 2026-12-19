@@ -30,6 +30,7 @@ from typing import Optional
 from fastapi import APIRouter, FastAPI, Form, Request
 
 import sistem
+import web_ui
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -324,7 +325,7 @@ details .isi-details{padding:4px 0 10px}
 @media(prefers-reduced-motion:reduce){
   *{transition:none!important;animation:none!important;scroll-behavior:auto!important}
 }
-</style></head><body>"""
+</style>""" + web_ui.TEMA_PI + """</head><body>"""
 
 
 T1_NAV = [("/", "🏠 Ringkasan", "panelhome"), ("/jadwal", "📋 Jadwal Tugas", "jadwal"),
@@ -402,8 +403,8 @@ def _normal_aktif(aktif: str, request: Request) -> str:
 _GRUP_MENU = [
     ("Operasional", ["panelhome", "absensi", "libur", "jadwal", "notice", "riwayat"]),
     ("Data", ["karyawan", "gaji", "bonus", "kasbon", "peringkat"]),
-    ("Sistem", ["sistem", "pengaturan", "diagnosa", "menubot", "log", "backup",
-                "berkas", "database"]),
+    ("Teknisi", ["sistem", "pengaturan", "diagnosa", "menubot", "log", "backup",
+                 "berkas", "database"]),
 ]
 _MAKS_UTAMA = 6
 # Isi kunci "panelhome" menaut ke "/" (beranda panel). "Dashboard" (/dashboard,
@@ -411,7 +412,7 @@ _MAKS_UTAMA = 6
 _TAUTAN_KHUSUS = {"panelhome": ("/", "🏠 Ringkasan")}
 # Entri tambahan per grup, mis. Dashboard pada grup Sistem. Ditambahkan
 # langsung ke daftar grup agar tidak menimpa kunci lain di _TAUTAN_KHUSUS.
-_ENTRI_EKSTRA = {"Sistem": [("/dashboard", "📊 Dashboard", "dashboard")]}
+_ENTRI_EKSTRA = {"Teknisi": [("/dashboard", "📊 Dashboard", "dashboard")]}
 
 
 def _tautan_panel(daftar: list, aktif: str, judul_lain: str = "⋯ Lainnya") -> str:
@@ -430,7 +431,8 @@ def _tautan_panel(daftar: list, aktif: str, judul_lain: str = "⋯ Lainnya") -> 
         if sisa:
             isi += (f'<details class="nav-lain"><summary>{judul_lain}</summary>'
                     f'<div class="isi">{"".join(pa(x) for x in sisa)}</div></details>')
-        blok.append(f'<div class="nav-grup"><span class="judul">{judul}</span>{isi}</div>')
+        blok.append(f'<div class="nav-grup{" nav-grup-teknisi" if judul == "Teknisi" else ""}">'
+                    f'<span class="judul">{judul}</span>{isi}</div>')
     return "".join(blok)
 
 
@@ -1655,6 +1657,28 @@ async def backup_page(request: Request, pesan: str = "", error: str = ""):
     <h2>Arsip ({len(arsip)}) · simpan {KEEP_BACKUPS} terakhir · {esc(str(BACKUP_DIR))}</h2>
     <table><thead><tr><th>Nama</th><th>Ukuran</th><th>Waktu</th><th></th></tr></thead>
     <tbody>{baris or '<tr><td colspan=4 class="muted">belum ada backup</td></tr>'}</tbody></table>
+    <h2>Backup harian ke PC1</h2>
+    <div class="card">
+      <p class="muted kecil" style="margin-top:0">
+        Tujuan: <b>{esc(BACKUP_TUJUAN_PC1)}</b> (folder per hari) · otomatis {esc(BACKUP_JADWAL_PC1)}, WLAN dinyalakan on-demand.
+      </p>
+      <form method="post" action="{U('/backup/pc1')}" class="row" style="margin-bottom:10px">
+        <button>💾 Backup ke PC1 sekarang</button>
+        <span class="muted kecil">proses ±20-40 detik (maks 5 menit bila PC1 lambat/mati)</span>
+      </form>
+      <table>
+        <thead><tr><th>Waktu</th><th>Status</th><th>Berkas / Alasan</th><th>Ukuran</th></tr></thead>
+        <tbody>{''.join(
+          f"<tr><td class='kecil'>{esc(_waktu_rapi_pc1(r['waktu']))}</td>"
+          f"<td class='kecil'>{'✅ OK' if r['status'] == 'ok' else '❌ Gagal'}</td>"
+          f"<td class='kecil'>{esc(r['ket'])}</td>"
+          f"<td class='kecil'>{hum(int(r['ukuran'] or 0)) if r['status'] == 'ok' else '-'}</td></tr>"
+          for r in _baca_riwayat_pc1(5)
+        ) or '<tr><td colspan=4 class="muted">belum ada backup</td></tr>'}</tbody>
+      </table>
+      <div class="muted kecil" style="margin-top:8px">Jadwal cron PC1:</div>
+      <pre>{esc(baca_cron_pc1() or '(belum ada jadwal cron PC1)')}</pre>
+    </div>
     <h2>Pulihkan</h2>
     <div class="card" style="display:{'none' if READ_ONLY else 'block'}">
       <form method="post" action="{U('/backup/pulihkan')}" class="row">
@@ -1684,12 +1708,56 @@ async def backup_page(request: Request, pesan: str = "", error: str = ""):
 
 CRON_TAG = "# panel-absensi-backup"
 
+BACKUP_SKRIP_PC1 = "/root/bin/absensi-backup-pc1.sh"
+BACKUP_RIWAYAT_PC1 = Path("/opt/absensi-v2/backup_riwayat_pc1.txt")
+BACKUP_TUJUAN_PC1 = r"D:\BACKUP ABSENSI\<tanggal>"
+BACKUP_JADWAL_PC1 = "tiap hari 11:00 WIB"
+
 
 def baca_cron() -> str:
     rc, out = sh(["crontab", "-l"])
     if rc != 0:
         return ""
     return "\n".join(l for l in out.splitlines() if CRON_TAG in l)
+
+
+def baca_cron_pc1() -> str:
+    rc, out = sh(["crontab", "-l"])
+    if rc != 0:
+        return ""
+    return "\n".join(l for l in out.splitlines() if "absensi-backup-pc1" in l)
+
+
+def _baca_riwayat_pc1(batas: int = 10) -> list[dict]:
+    """Baris riwayat PC1: waktu|status|file/ket|ukuran|host (terbaru di atas)."""
+    hasil = []
+    try:
+        baris = [b.rstrip("\n") for b in BACKUP_RIWAYAT_PC1.read_text(
+            encoding="utf-8", errors="replace").splitlines() if b.strip()]
+    except FileNotFoundError:
+        return []
+    except Exception:  # noqa: BLE001
+        return []
+    for b in reversed(baris):
+        bagian = b.split("|")
+        if len(bagian) < 4:
+            continue
+        waktu, status, ket, ukuran = bagian[0], bagian[1], bagian[2], bagian[3]
+        host = bagian[4] if len(bagian) > 4 else ""
+        hasil.append({"waktu": waktu, "status": status, "ket": ket,
+                      "ukuran": ukuran, "host": host})
+        if len(hasil) >= batas:
+            break
+    return hasil
+
+
+def _waktu_rapi_pc1(stempel: str) -> str:
+    """20261128-002420 -> 28/11/2026 00:24"""
+    try:
+        return (stempel[6:8] + "/" + stempel[4:6] + "/" + stempel[0:4] + " "
+                + stempel[9:11] + ":" + stempel[11:13])
+    except Exception:  # noqa: BLE001
+        return stempel
 
 
 @router.post("/backup/buat")
@@ -1703,6 +1771,49 @@ async def backup_buat(request: Request, catatan: str = Form("")):
                                 status_code=303)
     except Exception as exc:  # noqa: BLE001
         return RedirectResponse(f"/backup?error=" + urllib.parse.quote(str(exc)), status_code=303)
+
+
+@router.post("/backup/pc1")
+@app.post("/backup/pc1")
+async def backup_pc1(request: Request):
+    if not sesi_ok(request):
+        return RedirectResponse(U("/masuk"), status_code=303)
+    try:
+        proses = subprocess.run(
+            ["/bin/bash", BACKUP_SKRIP_PC1],
+            env={**os.environ, "ABSENSI_BACKUP_JSON": "1"},
+            capture_output=True, text=True, timeout=300,
+        )
+        teks_out = ((proses.stdout or "") + "\n" + (proses.stderr or "")).strip()
+        data = {}
+        for baris in teks_out.splitlines():
+            baris = baris.strip()
+            if baris.startswith("{"):
+                try:
+                    data = json.loads(baris)
+                    break
+                except Exception:  # noqa: BLE001
+                    pass
+        if not data:
+            return RedirectResponse(
+                "/backup?error=" + urllib.parse.quote(
+                    f"Backup PC1 gagal: {teks_out[-250:] or 'tanpa keluaran'}"),
+                status_code=303)
+        if data.get("status") == "ok":
+            ukuran = hum(int(data.get("ukuran") or 0))
+            pesan = (f"Backup PC1 berhasil: {data.get('file', '-')} ({ukuran}) "
+                     f"ke {data.get('host', '-')}")
+            return RedirectResponse("/backup?pesan=" + urllib.parse.quote(pesan), status_code=303)
+        alasan = str(data.get("pesan") or "tidak diketahui")
+        return RedirectResponse("/backup?error=" + urllib.parse.quote(f"Backup PC1 gagal: {alasan}"),
+                                status_code=303)
+    except subprocess.TimeoutExpired:
+        return RedirectResponse(
+            "/backup?error=" + urllib.parse.quote("Backup PC1 gagal: proses melebihi 300 detik"),
+            status_code=303)
+    except Exception as exc:  # noqa: BLE001
+        return RedirectResponse("/backup?error=" + urllib.parse.quote(f"Backup PC1 gagal: {exc}"),
+                                status_code=303)
 
 
 @router.post("/backup/jadwal")
@@ -2774,9 +2885,17 @@ async def jadwal_simpan(request: Request,
         return RedirectResponse(U("/jadwal") + "?error=" + urllib.parse.quote(
             "Hari tidak valid"), status_code=303)
     hari_simpan = 0 if tiap_hari else int(hari)
-    pj.init_tabel()
+    # _migrasi (bukan cuma init_tabel): pastikan semua kolom ada di tabel lama
+    # sebelum UPDATE/INSERT, supaya simpanan dari web tidak gagal di kolom
+    # yang belum termigrasi.
+    pj._migrasi()
     k = (key or "").strip() or pj._kunci_aman(nama)
     import database as _db
+    # Baris kunci seperti 'bersih_toko' harus benar-benar ada sebagai baris
+    # itu sendiri; pastikan_bersih_toko() memakai INSERT OR IGNORE sehingga
+    # jam/aktif/teks yang sudah tersimpan tidak tertimpa nilai bawaan 08:50.
+    if k == "bersih_toko":
+        pj.pastikan_bersih_toko()
     with _db.get_conn() as conn:
         ada = conn.execute("SELECT key FROM jadwal_tugas_aturan WHERE key=?", (k,)).fetchone()
         if ada:
@@ -2789,12 +2908,13 @@ async def jadwal_simpan(request: Request,
                  1 if aktif else 0, tiap_hari, _db.now_str(), k))
         else:
             conn.execute(
-                "INSERT INTO jadwal_tugas_aturan (key, nama, pertanyaan, hari, jam,"
+                "INSERT OR IGNORE INTO jadwal_tugas_aturan (key, nama, pertanyaan, hari, jam,"
                 " ulang_menit, alur, teks_selesai, aktif, tiap_hari, created_at, updated_at)"
                 " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (k, nama, pertanyaan, hari_simpan, jam,
                  max(1, min(1440, int(ulang_menit))), alur, teks_selesai,
                  1 if aktif else 0, tiap_hari, _db.now_str(), _db.now_str()))
+        conn.commit()
     return RedirectResponse(U("/jadwal") + "?pesan=" + urllib.parse.quote(
         f"Tugas \"{nama}\" disimpan"), status_code=303)
 

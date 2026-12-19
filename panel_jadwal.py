@@ -30,10 +30,26 @@ ALUR: Dict[str, Dict[str, str]] = {
         "nama": "Checklist tutup toko (6 komponen)",
         "ket": "Dikirim tiap hari. Enam komponen wajib; tombol hilang setelah lengkap.",
     },
+    "materai": {
+        "nama": "Stok materai (wajib angka + foto)",
+        "ket": "Isi jumlah pasti → di bawah ambang wajib beli → setor foto bukti.",
+    },
+    "bonus_rekap": {
+        "nama": "Rekap bonus ke channel (otomatis)",
+        "ket": "Tidak bertanya ke karyawan. Tiap tgl 15 & akhir bulan, jam kirim, rekap bonus langsung ke channel.",
+    },
+    "bersih_toko": {
+        "nama": "Bersih toko (checklist 9 bagian)",
+        "ket": "Centang PC1-4, printer, mesin fotokopi, produk item. Laporan final dikirim ke channel setelah lengkap. Tanpa foto bukti.",
+    },
+    "stok_opname": {
+        "nama": "Stok opname mingguan (Sudah → konfirmasi)",
+        "ket": "Sudah → Yakin sudah?. Batal = tanya lagi. Selesai = status toko di channel.",
+    },
 }
 
 # Tugas yang tidak boleh dihapus (fitur inti memakai tabelnya sendiri).
-TAK_BISA_HAPUS = {"tutup_toko"}
+TAK_BISA_HAPUS = {"tutup_toko", "bersih_toko"}
 
 PILIHAN_STD = [("sudah", "✅ Sudah"), ("belum", "⛔ Belum")]
 
@@ -70,13 +86,33 @@ def init_tabel() -> None:
 
 
 def _migrasi() -> None:
-    """Tambah kolom baru pada tabel yang sudah terlanjur dibuat."""
+    """Tambah kolom baru pada tabel yang sudah terlanjur dibuat.
+
+    Semua kolom skema saat ini dipastikan ada (bukan cuma `tiap_hari`):
+    tabel lama yang dibuat sebelum kolom tertentu ada tidak boleh membuat
+    INSERT/UPDATE aturan — termasuk `bersih_toko` — gagal diam-diam.
+    """
     init_tabel()
+    kolom_baru = {
+        "nama": "TEXT NOT NULL DEFAULT ''",
+        "pertanyaan": "TEXT NOT NULL DEFAULT ''",
+        "hari": "INTEGER NOT NULL DEFAULT 0",
+        "jam": "TEXT NOT NULL DEFAULT '09:00'",
+        "ulang_menit": "INTEGER NOT NULL DEFAULT 60",
+        "alur": "TEXT NOT NULL DEFAULT 'ya_tidak'",
+        "teks_selesai": "TEXT NOT NULL DEFAULT ''",
+        "aktif": "INTEGER NOT NULL DEFAULT 1",
+        "tiap_hari": "INTEGER NOT NULL DEFAULT 0",
+        "created_at": "TEXT NOT NULL DEFAULT ''",
+        "updated_at": "TEXT NOT NULL DEFAULT ''",
+    }
     with db.get_conn() as conn:
         ada = {r["name"] for r in conn.execute("PRAGMA table_info(jadwal_tugas_aturan)")}
-        if "tiap_hari" not in ada:
-            conn.execute(
-                "ALTER TABLE jadwal_tugas_aturan ADD COLUMN tiap_hari INTEGER NOT NULL DEFAULT 0")
+        for kol, ddl in kolom_baru.items():
+            if kol not in ada:
+                conn.execute(
+                    f"ALTER TABLE jadwal_tugas_aturan ADD COLUMN {kol} {ddl}")
+        conn.commit()
 
 
 def _seed() -> None:
@@ -109,6 +145,23 @@ def _seed() -> None:
                  1 if alur == "tutup_toko" else 0, db.now_str(), db.now_str()))
 
 
+def pastikan_materai() -> None:
+    """Sisipkan tugas 'materai' (Sabtu 11.00) bila belum ada."""
+    _migrasi()
+    with db.get_conn() as conn:
+        ada = conn.execute("SELECT key FROM jadwal_tugas_aturan WHERE key = 'materai'"
+                           ).fetchone()
+        if ada:
+            return
+        conn.execute(
+            "INSERT INTO jadwal_tugas_aturan (key, nama, pertanyaan, hari, jam,"
+            " ulang_menit, alur, teks_selesai, aktif, tiap_hari, created_at, updated_at)"
+            " VALUES ('materai','Stok materai',"
+            "'Besok Minggu POS tutup. Cek materai, pastikan cukup sampai Minggu malam.',"
+            "5,'11:00',30,'materai','{toko} — stok materai sudah dicek',1,0,?,?)",
+            (db.now_str(), db.now_str()))
+
+
 def pastikan_tutup_toko() -> None:
     """Sisipkan baris 'tutup_toko' bila belum ada.
 
@@ -131,10 +184,73 @@ def pastikan_tutup_toko() -> None:
             (db.now_str(), db.now_str()))
 
 
+def pastikan_bonus_rekap() -> None:
+    """Sisipkan baris 'bonus_rekap' bila belum ada.
+
+    Pengirimnya bonus_broadcast.py (tiap tgl 15 & akhir bulan), tapi baris
+    aturannya tetap ada supaya jam & aktif bisa diatur dari panel/bot.
+    """
+    _migrasi()
+    with db.get_conn() as conn:
+        ada = conn.execute("SELECT key FROM jadwal_tugas_aturan WHERE key = 'bonus_rekap'"
+                           ).fetchone()
+        if ada:
+            return
+        conn.execute(
+            "INSERT INTO jadwal_tugas_aturan (key, nama, pertanyaan, hari, jam,"
+            " ulang_menit, alur, teks_selesai, aktif, tiap_hari, created_at, updated_at)"
+            " VALUES ('bonus_rekap','Rekap bonus ke channel',"
+            "'Rekap bonus terbanyak bulan ini dikirim ke channel (tgl 15 & akhir bulan).',"
+            "0,'08:40',0,'bonus_rekap','{toko} sudah terima rekap bonus',1,1,?,?)",
+            (db.now_str(), db.now_str()))
+
+
+def pastikan_bersih_toko() -> None:
+    """Sisipkan baris 'bersih_toko' bila belum ada.
+
+    Pengirimnya bersih_toko.py (tiap hari 08.50), tapi baris aturannya tetap
+    ada supaya jam & aktif bisa diatur dari panel/bot. INSERT OR IGNORE:
+    fungsi ini hanya mengisi baris yang benar-benar belum ada — jam, aktif,
+    pertanyaan, dan teks_selesai yang sudah disimpan lewat web tidak pernah
+    ditimpa balik ke 08:50 di sini.
+    """
+    _migrasi()
+    with db.get_conn() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO jadwal_tugas_aturan (key, nama, pertanyaan, hari, jam,"
+            " ulang_menit, alur, teks_selesai, aktif, tiap_hari, created_at, updated_at)"
+            " VALUES ('bersih_toko','Bersih toko',"
+            "'Bersihkan PC1-3, kasir, printer, dan mesin fotokopi. Centang tiap bagian di channel.',"
+            "0,'08:50',30,'bersih_toko','{toko} sudah bersih',1,1,?,?)",
+            (db.now_str(), db.now_str()))
+        conn.commit()
+
+
+def pastikan_stok_opname() -> None:
+    """Sisipkan tugas 'stok_opname' (Sabtu 12.00) bila belum ada."""
+    _migrasi()
+    with db.get_conn() as conn:
+        ada = conn.execute(
+            "SELECT key FROM jadwal_tugas_aturan WHERE key = 'stok_opname'"
+        ).fetchone()
+        if ada:
+            return
+        conn.execute(
+            "INSERT INTO jadwal_tugas_aturan (key, nama, pertanyaan, hari, jam,"
+            " ulang_menit, alur, teks_selesai, aktif, tiap_hari, created_at, updated_at)"
+            " VALUES ('stok_opname','Stok Opname',"
+            "'{toko} sudah melakukan Stok Opname?',"
+            "5,'12:00',120,'stok_opname','{toko} sudah melakukan Stok Opname',1,0,?,?)",
+            (db.now_str(), db.now_str()))
+
+
 def daftar() -> List[Dict[str, Any]]:
     _migrasi()
     _seed()
     pastikan_tutup_toko()
+    pastikan_materai()
+    pastikan_bonus_rekap()
+    pastikan_bersih_toko()
     with db.get_conn() as conn:
         return [dict(r) for r in conn.execute(
             "SELECT * FROM jadwal_tugas_aturan"
@@ -145,6 +261,10 @@ def aturan(key: str) -> Dict[str, Any] | None:
     _migrasi()
     if key == "tutup_toko":
         pastikan_tutup_toko()
+    if key == "bonus_rekap":
+        pastikan_bonus_rekap()
+    if key == "bersih_toko":
+        pastikan_bersih_toko()
     with db.get_conn() as conn:
         r = conn.execute("SELECT * FROM jadwal_tugas_aturan WHERE key = ?", (key,)).fetchone()
         return dict(r) if r else None

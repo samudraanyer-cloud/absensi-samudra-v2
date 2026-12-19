@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 from datetime import datetime, date, timedelta, time
 from typing import Optional, Dict, Any, List, Tuple
@@ -15,7 +16,7 @@ CREATE TABLE IF NOT EXISTS employees (
     role              TEXT NOT NULL DEFAULT 'karyawan'
                       CHECK (role IN ('admin', 'karyawan')),
     salary_type       TEXT NOT NULL DEFAULT 'bulanan'
-                      CHECK (salary_type IN ('mingguan', 'bulanan')),
+                      CHECK (salary_type IN ('harian', 'mingguan', 'bulanan')),
     salary_schedule   TEXT NOT NULL,
     base_salary       INTEGER NOT NULL DEFAULT 0,
     bonus_balance     INTEGER NOT NULL DEFAULT 0,
@@ -122,7 +123,7 @@ CREATE TABLE IF NOT EXISTS payrolls (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
     emp_id            TEXT NOT NULL,
     period_label      TEXT NOT NULL,
-    salary_type       TEXT NOT NULL CHECK (salary_type IN ('mingguan', 'bulanan')),
+    salary_type       TEXT NOT NULL CHECK (salary_type IN ('harian', 'mingguan', 'bulanan')),
     base_salary       INTEGER NOT NULL,
     total_bonus       INTEGER NOT NULL DEFAULT 0,
     total_kasbon      INTEGER NOT NULL DEFAULT 0,
@@ -152,10 +153,87 @@ def get_conn() -> sqlite3.Connection:
     return conn
 
 
+def _rebuild_tabel_salary(conn, tabel: str) -> None:
+    """Rebuild tabel agar CHECK salary_type menerima 'harian' (idempoten).
+
+    DDL lama di sqlite_master masih memuat CHECK tanpa 'harian'. Tabel dibuat
+    ulang dengan nama sementara, seluruh kolom (termasuk yang ditambahkan lewat
+    ALTER setelahnya) disalin, lalu tabel lama diganti. Dibatalkan bila
+    foreign_key_check menemukan kerusakan.
+    """
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (tabel,)
+    ).fetchone()
+    if not row or not row["sql"]:
+        return
+    ddl = str(row["sql"])
+    if "'harian'" in ddl:
+        return
+    cek_baru = "CHECK (salary_type IN ('harian', 'mingguan', 'bulanan'))"
+    ddl_baru, n = re.subn(
+        r"CHECK\s*\(\s*salary_type\s+IN\s*\([^)]*\)\s*\)", cek_baru, ddl,
+        count=1, flags=re.IGNORECASE,
+    )
+    if n == 0:
+        return
+    ddl_baru, n2 = re.subn(
+        rf"^CREATE\s+TABLE\s+(IF\s+NOT\s+EXISTS\s+)?{tabel}\b",
+        f"CREATE TABLE {tabel}__baru", ddl_baru, count=1, flags=re.IGNORECASE,
+    )
+    if n2 == 0:
+        return
+    kolom_lama = [r["name"] for r in conn.execute(
+        f"PRAGMA table_info({tabel})").fetchall()]
+    index_sql = [r["sql"] for r in conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL",
+        (tabel,)).fetchall()]
+
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF;")
+    try:
+        conn.execute(f"DROP TABLE IF EXISTS {tabel}__baru")
+        conn.execute(ddl_baru)
+        kolom_baru = {r["name"] for r in conn.execute(
+            f"PRAGMA table_info({tabel}__baru)").fetchall()}
+        for kol in kolom_lama:
+            if kol not in kolom_baru:
+                info = conn.execute(
+                    f"PRAGMA table_info({tabel})").fetchall()
+                meta = next((r for r in info if r["name"] == kol), None)
+                if meta is None:
+                    continue
+                tipe = meta["type"] or ""
+                tambahan = f"ALTER TABLE {tabel}__baru ADD COLUMN {kol} {tipe}"
+                if meta["dflt_value"] is not None:
+                    tambahan += f" DEFAULT {meta['dflt_value']}"
+                conn.execute(tambahan)
+        kolom = ", ".join(kolom_lama)
+        conn.execute(
+            f"INSERT INTO {tabel}__baru ({kolom}) SELECT {kolom} FROM {tabel}")
+        conn.execute(f"DROP TABLE {tabel}")
+        conn.execute(f"ALTER TABLE {tabel}__baru RENAME TO {tabel}")
+        for sql in index_sql:
+            try:
+                conn.execute(sql)
+            except sqlite3.Error:
+                pass
+        rusak = conn.execute("PRAGMA foreign_key_check;").fetchall()
+        if rusak:
+            conn.rollback()
+        else:
+            conn.commit()
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON;")
+        conn.commit()
+
+
 def init_db(admin_telegram_id: int = 0) -> None:
     ts = now_str()
     with get_conn() as conn:
         conn.executescript(SCHEMA_SQL)
+        # Migrasi: tipe gaji 'harian' (rebuild tabel bila CHECK lama).
+        _rebuild_tabel_salary(conn, "employees")
+        _rebuild_tabel_salary(conn, "payrolls")
         # Migrasi: status libur (AKTIF_HARI_INI / TERJADWAL_BESOK).
         kolom = {r["name"] for r in conn.execute("PRAGMA table_info(leaves)")}
         if "status" not in kolom:
@@ -309,11 +387,16 @@ def _hitung_ulang_peringkat(conn, work_date: str) -> None:
     Dipakai setelah absen manual, karena jam manual bisa mengubah urutan.
     Hanya selisih bonus terpagi yang disesuaikan (bonus pagi tidak disentuh).
     """
+    import fitur as _fitur
+    _bonus_on = _fitur.aktif("bonus")
+    _ontime_on = _bonus_on and _fitur.aktif("bonus_ontime")
+    _gercep_on = _bonus_on and _fitur.aktif("bonus_gercep")
+
     rules = conn.execute("SELECT * FROM bonus_rules WHERE id = 1").fetchone()
     rules = dict(rules) if rules else {}
     atur = aturan_hari(rules, work_date)
     cutoff = time.fromisoformat(atur["cutoff"])
-    early_val = int(atur["bonus_pagi"])
+    early_val = int(atur["bonus_pagi"]) if _ontime_on else 0
 
     rows_all = [dict(r) for r in conn.execute(
         "SELECT * FROM attendances WHERE work_date = ? "
@@ -339,12 +422,12 @@ def _hitung_ulang_peringkat(conn, work_date: str) -> None:
 
     for idx, r in enumerate(rows):
         posisi = idx + 1
-        baru = _bonus_juara(rules, posisi) if posisi <= 3 else 0
+        baru = (_bonus_juara(rules, posisi) if _gercep_on and posisi <= 3 else 0)
         lama = int(r["bonus_awarded"] or 0)
-        # Bonus pagi tetap; total dihitung ulang dari komponennya.
+        # Bonus pagi tetap (bila OnTime aktif); total dihitung ulang dari komponennya.
         pagi = early_val if str(r["check_in_time"])[:8] < atur["cutoff"] else 0
         total_baru = pagi + baru
-        is_first_baru = 1 if posisi == 1 else 0
+        is_first_baru = 1 if (_gercep_on and posisi == 1) else 0
         if total_baru == lama and is_first_baru == int(r["is_first_arrival"] or 0):
             continue
         selisih = total_baru - lama
@@ -1054,6 +1137,10 @@ def catat_absen_dari_lokasi_detail(
     ts = now_str()
     work_date = now.strftime("%Y-%m-%d")
     check_in = now.strftime("%H:%M:%S")
+    import fitur as _fitur
+    _bonus_on = _fitur.aktif("bonus")
+    _ontime_on = _bonus_on and _fitur.aktif("bonus_ontime")
+    _gercep_on = _bonus_on and _fitur.aktif("bonus_gercep")
     with get_conn() as conn:
         rules = dict(conn.execute("SELECT * FROM bonus_rules WHERE id = 1").fetchone())
         emp = conn.execute("SELECT * FROM employees WHERE emp_id = ? AND is_active = 1", (emp_id,)).fetchone()
@@ -1076,12 +1163,15 @@ def catat_absen_dari_lokasi_detail(
 
         # Peringkat terpagi dihitung dari URUTAN JAM sebenarnya (bukan siapa tap dulu),
         # sehingga absen manual yang lebih pagi pun bisa mengambil posisi yang benar.
-        bonus_terpagi, posisi = peringkat_terpagi(emp_id, work_date, check_in)
+        if _gercep_on:
+            bonus_terpagi, posisi = peringkat_terpagi(emp_id, work_date, check_in)
+        else:
+            bonus_terpagi, posisi = 0, 0
         is_first = 1 if posisi == 1 else 0
 
         bonus = 0
         saldo = int(emp["bonus_balance"] or 0)
-        if is_early:
+        if is_early and _ontime_on:
             early_val = int(atur["bonus_pagi"])
             bonus += early_val
             if early_val > 0:
@@ -1447,19 +1537,29 @@ def rincian_saldo_lembur() -> List[Dict[str, Any]]:
 
 
 def tutup_saldo_lembur(emp_id: str, payroll_id: Optional[int] = None,
-                       conn=None) -> int:
+                       conn=None, mulai: Optional[str] = None,
+                       selesai: Optional[str] = None) -> int:
     """Tandai saldo lembur sudah dibayar lewat gajian. Return total yang ditutup.
 
     `conn` dipakai bila pemanggil sudah memegang koneksi (hindari 'database is locked').
+    Bila `mulai`/`selesai` diberikan, hanya lembur dalam rentang kerja tsb yang ditutup
+    (lembur periode lain tetap menjadi saldo berjalan).
     """
     init_lembur()
     ts = now_str()
 
     def _kerja(c) -> int:
-        rows = c.execute(
-            "SELECT id, nominal, lembur_date FROM lembur "
-            "WHERE emp_id = ? AND status = 'AKTIF' AND dibayar = 'SALDO'",
-            (emp_id,)).fetchall()
+        if mulai and selesai:
+            rows = c.execute(
+                "SELECT id, nominal, lembur_date FROM lembur "
+                "WHERE emp_id = ? AND status = 'AKTIF' AND dibayar = 'SALDO' "
+                "AND date(lembur_date) BETWEEN ? AND ?",
+                (emp_id, mulai, selesai)).fetchall()
+        else:
+            rows = c.execute(
+                "SELECT id, nominal, lembur_date FROM lembur "
+                "WHERE emp_id = ? AND status = 'AKTIF' AND dibayar = 'SALDO'",
+                (emp_id,)).fetchall()
         total = sum(int(r["nominal"] or 0) for r in rows)
         for r in rows:
             c.execute(
@@ -1842,12 +1942,16 @@ def catat_absen_manual(
     alasan_bersih = (alasan or "").strip()
     sumber = "KOREKSI ADMIN (absen manual)" + (f" — {alasan_bersih}" if alasan_bersih else "")
 
+    import fitur as _fitur
+    _bonus_on = _fitur.aktif("bonus")
+    _ontime_on = _bonus_on and _fitur.aktif("bonus_ontime")
+    _gercep_on = _bonus_on and _fitur.aktif("bonus_gercep")
     with get_conn() as conn:
         rules = conn.execute("SELECT * FROM bonus_rules WHERE id = 1").fetchone()
         rules = dict(rules) if rules else {}
         atur = aturan_hari(rules, work_date)
         cutoff = time.fromisoformat(atur["cutoff"])
-        early_val = int(atur["bonus_pagi"])
+        early_val = int(atur["bonus_pagi"]) if _ontime_on else 0
         first_val = int(rules.get("first_bonus") or 0)
 
         koreksi = conn.execute(
@@ -1857,7 +1961,10 @@ def catat_absen_manual(
 
         is_early = 1 if j < cutoff else 0
         # Peringkat dihitung dari urutan jam sebenarnya pada tanggal itu.
-        bonus_terpagi, posisi = peringkat_terpagi(emp_id, work_date, check_in)
+        if _gercep_on:
+            bonus_terpagi, posisi = peringkat_terpagi(emp_id, work_date, check_in)
+        else:
+            bonus_terpagi, posisi = 0, 0
         is_first = 1 if posisi == 1 else 0
 
         bonus = 0
@@ -2580,6 +2687,19 @@ def periode_gaji(emp: Dict[str, Any], sekarang=None) -> Dict[str, Any]:
     tgl = now.date() if hasattr(now, "date") else now
     tipe = str(emp.get("salary_type") or "bulanan").strip().lower()
 
+    if tipe == "harian":
+        iso = tgl.strftime("%Y-%m-%d")
+        return {
+            "label": iso, "tipe": "harian",
+            "mulai": iso,
+            "selesai": iso,
+            "jatuh_tempo": iso,
+            "sudah_waktunya": True,
+            "sudah_lewat": False,
+            "hari_lebih_awal": 0,
+            "keterangan": (f"Harian ({tgl.strftime('%d/%m')})"),
+        }
+
     if tipe == "mingguan":
         # Siklus Sabtu..Jumat: mulai sehari setelah hari gajian, selesai pada
         # hari gajian berikutnya (sekaligus jatuh tempo).
@@ -2717,6 +2837,77 @@ def periode_serah_awal(emp: Dict[str, Any], sekarang=None) -> Dict[str, Any]:
 def rentang_kerja(per: Dict[str, Any]) -> Tuple[str, str]:
     """Rentang kerja (mulai, selesai) dari periode yang sudah dihitung."""
     return (str(per.get("mulai") or ""), str(per.get("selesai") or ""))
+
+
+def periode_untuk_label(emp: Dict[str, Any], period_label: str) -> Dict[str, Any]:
+    """Bentuk kembali periode (mulai/selesai/jatuh_tempo) dari label tersimpan.
+
+    Dipakai untuk slip periode lama (tunggakan) agar rentang kerjanya tetap
+    diturunkan dari jadwal karyawan, bukan dari tanggal pembayaran.
+    """
+    label = str(period_label or "").strip()
+    if not label:
+        return {}
+    tipe = str(emp.get("salary_type") or "bulanan").strip().lower()
+
+    if tipe == "harian":
+        try:
+            tgl = date.fromisoformat(label)
+        except ValueError:
+            return {}
+        iso = tgl.strftime("%Y-%m-%d")
+        return {"label": iso, "tipe": "harian", "mulai": iso, "selesai": iso,
+                "jatuh_tempo": iso}
+
+    if tipe == "mingguan":
+        m = re.match(r"^(\d{4})-W(\d{1,2})$", label)
+        if not m:
+            return {}
+        tahun, minggu = int(m.group(1)), int(m.group(2))
+        hari_gaji = _jadwal_hari(emp)
+        try:
+            selesai = date.fromisocalendar(tahun, minggu, hari_gaji + 1)
+        except ValueError:
+            return {}
+        mulai = selesai - timedelta(days=6)
+        return {
+            "label": label, "tipe": "mingguan",
+            "mulai": mulai.strftime("%Y-%m-%d"),
+            "selesai": selesai.strftime("%Y-%m-%d"),
+            "jatuh_tempo": selesai.strftime("%Y-%m-%d"),
+        }
+
+    # Bulanan: label = bulan bayar; tempo = tanggal gajian di bulan itu,
+    # rentang kerja = sehari setelah tempo bulan sebelumnya s/d tempo bulan ini.
+    m = re.match(r"^(\d{4})-(\d{1,2})$", label)
+    if not m:
+        return {}
+    import calendar
+    tahun, bulan = int(m.group(1)), int(m.group(2))
+    if bulan < 1 or bulan > 12:
+        return {}
+    try:
+        tgl_gaji = int(str(emp.get("salary_schedule") or "1").strip())
+    except (TypeError, ValueError):
+        tgl_gaji = 1
+    tgl_gaji = min(max(tgl_gaji, 1), 31)
+
+    def _tempo(tahun_: int, bulan_: int) -> date:
+        hari_maks = calendar.monthrange(tahun_, bulan_)[1]
+        return date(tahun_, bulan_, min(tgl_gaji, hari_maks))
+
+    tempo = _tempo(tahun, bulan)
+    if bulan == 1:
+        tahun_lalu, bulan_lalu = tahun - 1, 12
+    else:
+        tahun_lalu, bulan_lalu = tahun, bulan - 1
+    mulai = _tempo(tahun_lalu, bulan_lalu) + timedelta(days=1)
+    return {
+        "label": label, "tipe": "bulanan",
+        "mulai": mulai.strftime("%Y-%m-%d"),
+        "selesai": tempo.strftime("%Y-%m-%d"),
+        "jatuh_tempo": tempo.strftime("%Y-%m-%d"),
+    }
 
 
 def bonus_rentang(emp_id: str, mulai: str, selesai: str) -> int:
@@ -2913,6 +3104,21 @@ def slip_aktif(emp_id: str, periode: Optional[str] = None) -> Optional[Dict[str,
         return dict(row) if row else None
 
 
+def slip_tunggakan(emp_id: str, periode_kini: str) -> List[Dict[str, Any]]:
+    """Slip DRAFT/pending periode LAMA (tunggakan) milik satu karyawan.
+
+    Periode yang sudah berganti tetap harus bisa diserahkan; tanpa fungsi ini
+    slip lama tidak muncul di daftar karena daftar memakai periode berjalan.
+    """
+    init_payroll_status()
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM payrolls WHERE emp_id = ? AND period_label <> ? "
+            "AND accept_status IN ('draft','pending') ORDER BY id DESC",
+            (emp_id, periode_kini)).fetchall()
+        return [dict(r) for r in rows]
+
+
 def slip_lunas(emp_id: str, periode: str) -> Optional[Dict[str, Any]]:
     with get_conn() as conn:
         row = conn.execute(
@@ -2994,24 +3200,9 @@ def pastikan_slip(emp_id: str, admin_emp_id: str = "",
             }.get(ada["accept_status"], f"Slip periode {label} sudah ada.")
             return True, pesan, dict(ada)
         gaji = int(emp.get("base_salary") or 0)
-        if per.get("hari_lebih_awal") is not None:
-            hari_lebih_awal = int(per.get("hari_lebih_awal"))
-        else:
-            try:
-                tempo = datetime.strptime(str(per.get("jatuh_tempo") or ""),
-                                          "%Y-%m-%d").date()
-                hari_lebih_awal = (tempo - now_wib().date()).days
-            except (TypeError, ValueError):
-                hari_lebih_awal = 0
-        # Bonus/lembur hanya ditahan bila penyerahan > 5 hari sebelum tempo.
-        ditahan = 1 if hari_lebih_awal > 5 else 0
-        if ditahan:
-            bonus = 0
-            lembur = 0
-        else:
-            mulai, selesai = rentang_kerja(per)
-            bonus = bonus_rentang(emp_id, mulai, selesai)
-            lembur = lembur_rentang(emp_id, mulai, selesai)
+        mulai, selesai = rentang_kerja(per)
+        bonus = bonus_rentang(emp_id, mulai, selesai)
+        lembur = lembur_rentang(emp_id, mulai, selesai)
         kasbon = _kasbon_total(conn, emp_id)
         potongan = min(gaji, kasbon) if gaji > 0 else 0
         uang_muka = _total_gaji_muka_conn(conn, emp_id, label)
@@ -3022,10 +3213,10 @@ def pastikan_slip(emp_id: str, admin_emp_id: str = "",
                 total_kasbon, net_salary, print_format, paid_by, paid_at,
                 accept_status, total_lembur, lembur_belum, kasbon_potong,
                 total_gaji_muka, bonus_ditahan)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 'pdf', ?, ?, 'draft', ?, ?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'pdf', ?, ?, 'draft', ?, ?, ?, ?, 0)""",
             (emp_id, label, emp["salary_type"], gaji, bonus, potongan, bersih,
              admin_emp_id, now_str(), lembur, lembur, str(potongan),
-             uang_muka, ditahan),
+             uang_muka),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM payrolls WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -3092,14 +3283,22 @@ def serahkan_gaji(payroll_id: int) -> Tuple[bool, str, Optional[Dict[str, Any]]]
             lembur = int(p["total_lembur"] or 0) if "total_lembur" in p.keys() else 0
         else:
             per_sekarang = periode_gaji(emp) if emp else {}
-            if (str(emp.get("salary_type") or "").lower() == "bulanan"
-                    and per_sekarang.get("label") == p["period_label"]):
+            if per_sekarang.get("label") == p["period_label"]:
                 mulai, selesai = rentang_kerja(per_sekarang)
                 bonus = bonus_rentang(p["emp_id"], mulai, selesai)
                 lembur = lembur_rentang(p["emp_id"], mulai, selesai)
             else:
-                bonus = int(emp.get("bonus_balance") or 0)
-                lembur = hitung_lembur_untuk_gaji(p["emp_id"])
+                # Periode lama (tunggakan): hitung dari rentang kerja periode
+                # slip itu sendiri; fallback ke angka beku bila gagal.
+                per_lama = periode_untuk_label(emp, p["period_label"])
+                mulai, selesai = rentang_kerja(per_lama) if per_lama else ("", "")
+                if per_lama and mulai and selesai:
+                    bonus = bonus_rentang(p["emp_id"], mulai, selesai)
+                    lembur = lembur_rentang(p["emp_id"], mulai, selesai)
+                else:
+                    bonus = int(p["total_bonus"] or 0)
+                    lembur = (int(p["total_lembur"] or 0)
+                              if "total_lembur" in p.keys() else 0)
         potongan = int(p["total_kasbon"] or 0)
         sisa = _kasbon_total(conn, p["emp_id"])
         if potongan > sisa:
@@ -3163,20 +3362,31 @@ def daftar_gaji_menunggu() -> List[Dict[str, Any]]:
 
 
 def rincian_bonus_berjalan(emp_id: str) -> Dict[str, int]:
-    """Rincian bonus berjalan (OnTime vs GerCep) sejak gajian terakhir.
+    """Rincian bonus berjalan (OnTime vs GerCep) pada periode kerja sekarang.
 
     Dipakai amplop ESTIMASI: bukan pembayaran, jadi cukup saldo berjalan.
     """
     hasil = {"ontime": 0, "gercep": 0, "total": 0}
+    emp = get_employee_by_id(emp_id) or {}
+    per = periode_gaji(emp) if emp else {}
+    mulai, selesai = rentang_kerja(per) if per else ("", "")
     with get_conn() as conn:
-        reset = conn.execute(
-            "SELECT COALESCE(MAX(id),0) AS i FROM bonus_ledger "
-            "WHERE emp_id = ? AND entry_type = 'payroll_reset'", (emp_id,)).fetchone()["i"]
-        for j, isi in (("ontime", "early_arrival"), ("gercep", "first_arrival")):
-            hasil[j] = int(conn.execute(
-                "SELECT COALESCE(SUM(amount),0) AS t FROM bonus_ledger "
-                "WHERE emp_id=? AND entry_type=? AND amount>0 AND id>?",
-                (emp_id, isi, reset)).fetchone()["t"] or 0)
+        if mulai and selesai:
+            for j, isi in (("ontime", "early_arrival"), ("gercep", "first_arrival")):
+                hasil[j] = int(conn.execute(
+                    "SELECT COALESCE(SUM(amount),0) AS t FROM bonus_ledger "
+                    "WHERE emp_id=? AND entry_type=? AND payroll_id IS NULL "
+                    "AND amount>0 AND date(ref_date) BETWEEN ? AND ?",
+                    (emp_id, isi, mulai, selesai)).fetchone()["t"] or 0)
+        else:
+            reset = conn.execute(
+                "SELECT COALESCE(MAX(id),0) AS i FROM bonus_ledger "
+                "WHERE emp_id = ? AND entry_type = 'payroll_reset'", (emp_id,)).fetchone()["i"]
+            for j, isi in (("ontime", "early_arrival"), ("gercep", "first_arrival")):
+                hasil[j] = int(conn.execute(
+                    "SELECT COALESCE(SUM(amount),0) AS t FROM bonus_ledger "
+                    "WHERE emp_id=? AND entry_type=? AND amount>0 AND id>?",
+                    (emp_id, isi, reset)).fetchone()["t"] or 0)
     hasil["total"] = hasil["ontime"] + hasil["gercep"]
     return hasil
 
@@ -3252,28 +3462,55 @@ def terima_gaji(payroll_id: int) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
             return False, "Gaji ini sudah diproses.", None
 
         emp = conn.execute("SELECT * FROM employees WHERE emp_id = ?", (p["emp_id"],)).fetchone()
-        bonus = int(p["total_bonus"])
+        bonus = int(p["total_bonus"] or 0)
+        emp_d = dict(emp) if emp else {}
+        per_p = periode_untuk_label(emp_d, p["period_label"]) if emp_d else {}
+        mulai, selesai = rentang_kerja(per_p) if per_p else ("", "")
+        ditahan = int(p["bonus_ditahan"] or 0) if "bonus_ditahan" in p.keys() else 0
 
-        if bonus > 0:
-            saldo_akhir = max(0, int(emp["bonus_balance"]) - bonus)
+        # Tandai entri bonus yang benar-benar dibayar slip periode P:
+        # hanya entri belum ber-payroll_id yang ref_date-nya di rentang kerja P.
+        baris_bonus = []
+        if not ditahan and mulai and selesai:
+            baris_bonus = [dict(r) for r in conn.execute(
+                """SELECT id, entry_type, amount FROM bonus_ledger
+                   WHERE emp_id = ? AND entry_type IN ('early_arrival','first_arrival')
+                     AND payroll_id IS NULL AND amount > 0
+                     AND date(ref_date) BETWEEN ? AND ?""",
+                (p["emp_id"], mulai, selesai)).fetchall()]
+        if baris_bonus:
+            ids = [int(r["id"]) for r in baris_bonus]
+            tanda = ",".join("?" for _ in ids)
+            conn.execute(
+                f"UPDATE bonus_ledger SET payroll_id = ? "
+                f"WHERE payroll_id IS NULL AND id IN ({tanda})",
+                [payroll_id] + ids,
+            )
+        ditandai = sum(int(r["amount"] or 0) for r in baris_bonus)
+        _rinci = {
+            "ontime": sum(int(r["amount"] or 0) for r in baris_bonus
+                          if r["entry_type"] == "early_arrival"),
+            "gercep": sum(int(r["amount"] or 0) for r in baris_bonus
+                          if r["entry_type"] == "first_arrival"),
+        }
+
+        if bonus > 0 or ditandai > 0:
+            saldo_akhir = int(emp["bonus_balance"] or 0) - ditandai
             # Catat rincian bonus yang dibayar (OnTime / GerCep) supaya slip &
             # amplop bisa menampilkan keterangan walau saldo sudah direset.
-            _rinci = {}
-            for _j, _isi in (("ontime", "early_arrival"), ("gercep", "first_arrival")):
-                _rinci[_j] = int(conn.execute(
-                    "SELECT COALESCE(SUM(amount),0) AS t FROM bonus_ledger "
-                    "WHERE emp_id = ? AND entry_type = ? AND payroll_id IS NULL "
-                    "AND amount > 0",
-                    (p["emp_id"], _isi)).fetchone()["t"] or 0)
             catatan_reset = (f"Reset bonus saat gajian ({p['period_label']}) "
                              f"[ontime={_rinci['ontime']};gercep={_rinci['gercep']}]")
+            selisih = bonus - ditandai
+            if selisih:
+                catatan_reset += (f" selisih={selisih} "
+                                  f"(slip={bonus},ditandai={ditandai})")
             conn.execute(
                 """
                 INSERT INTO bonus_ledger (
                     emp_id, entry_type, amount, balance_after, ref_date, payroll_id, notes, created_at
                 ) VALUES (?, 'payroll_reset', ?, ?, ?, ?, ?, ?)
                 """,
-                (p["emp_id"], -bonus, saldo_akhir, today, payroll_id,
+                (p["emp_id"], -ditandai, saldo_akhir, today, payroll_id,
                  catatan_reset, ts),
             )
             conn.execute(
@@ -3316,8 +3553,9 @@ def terima_gaji(payroll_id: int) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
                 (p["emp_id"],)).fetchone()["t"] or 0)
         hapus_keputusan_slip(p["emp_id"], conn=conn)
         lembur_dibayar = int(p["total_lembur"] or 0) if "total_lembur" in p.keys() else 0
-        if lembur_dibayar:
-            tutup_saldo_lembur(p["emp_id"], payroll_id, conn=conn)
+        if lembur_dibayar and mulai and selesai:
+            tutup_saldo_lembur(p["emp_id"], payroll_id, conn=conn,
+                               mulai=mulai, selesai=selesai)
             conn.execute("UPDATE payrolls SET lembur_belum = 0 WHERE id = ?", (payroll_id,))
         conn.execute(
             "UPDATE payrolls SET accept_status = 'accepted', accepted_at = ?, "
@@ -3387,6 +3625,11 @@ def hapus_gaji_lunas(payroll_id: int, admin_emp_id: str = "") -> Tuple[bool, str
             conn.execute(
                 "DELETE FROM bonus_ledger WHERE payroll_id = ? AND entry_type = 'payroll_reset'",
                 (payroll_id,))
+        # Lepas tanda pembayaran entri bonus agar kembali menjadi saldo berjalan.
+        conn.execute(
+            """UPDATE bonus_ledger SET payroll_id = NULL
+               WHERE payroll_id = ? AND entry_type IN ('early_arrival','first_arrival')""",
+            (payroll_id,))
         if bonus_kembali > 0:
             # Cukup hapus baris payroll_reset lalu hitung ulang: bonus otomatis
             # kembali karena mutasi reset sudah tidak ada. Jangan tambah manual
@@ -3565,16 +3808,20 @@ def set_status_libur(emp_id: str, tanggal: str, status: str) -> None:
         conn.commit()
 
 
-def libur_terjadwal(tanggal: str) -> Optional[Dict[str, Any]]:
-    """Libur yang dijadwalkan (TERJADWAL_BESOK) untuk tanggal tertentu."""
+def libur_terjadwal_semua(tanggal: str) -> List[Dict[str, Any]]:
+    """Semua libur berstatus TERJADWAL_BESOK pada tanggal itu (bisa lebih dari satu)."""
     with get_conn() as conn:
-        row = conn.execute(
+        return [dict(r) for r in conn.execute(
             """SELECT l.id, l.emp_id, l.leave_date, l.leave_type, l.status, e.full_name
                FROM leaves l LEFT JOIN employees e ON e.emp_id = l.emp_id
                WHERE l.leave_date = ? AND l.status = 'TERJADWAL_BESOK'
-               ORDER BY l.id LIMIT 1""", (tanggal,)
-        ).fetchone()
-    return dict(row) if row else None
+               ORDER BY l.id""", (tanggal,)).fetchall()]
+
+
+def libur_terjadwal(tanggal: str) -> Optional[Dict[str, Any]]:
+    """Libur yang dijadwalkan (TERJADWAL_BESOK) untuk tanggal tertentu (yang pertama)."""
+    rows = libur_terjadwal_semua(tanggal)
+    return rows[0] if rows else None
 
 
 def riwayat_libur_emp(emp_id: str, limit: int = 30) -> List[Dict[str, Any]]:
@@ -3647,6 +3894,43 @@ def clear_channel_libur(kunci: str = "libur") -> None:
             pass
 
 
+def libur_maks_per_hari() -> int:
+    """Batas jumlah karyawan yang boleh libur pada satu hari (default 2)."""
+    try:
+        n = int(get_app_state("libur_maks_per_hari") or 2)
+    except (TypeError, ValueError):
+        n = 2
+    return max(1, n)
+
+
+def set_libur_maks_per_hari(n: int) -> None:
+    set_app_state("libur_maks_per_hari", str(max(1, int(n))))
+
+
+def libur_tercatat(tanggal: str) -> List[Dict[str, Any]]:
+    """Semua catatan libur pada tanggal itu, termasuk karyawan nonaktif.
+
+    Dipakai untuk menghitung aturan batas libur per hari, supaya karyawan yang
+    baru dinonaktifkan tetap terhitung pada hari yang sama.
+    """
+    with get_conn() as conn:
+        return [dict(r) for r in conn.execute(
+            """SELECT l.id, l.emp_id, l.leave_date, l.status, e.full_name
+               FROM leaves l LEFT JOIN employees e ON e.emp_id = l.emp_id
+               WHERE l.leave_date = ? ORDER BY l.id""", (tanggal,)).fetchall()]
+
+
+def emp_libur_pada(emp_id: str, tanggal: str) -> Optional[Dict[str, Any]]:
+    """Catatan libur milik satu karyawan pada tanggal tertentu (None bila tidak libur)."""
+    with get_conn() as conn:
+        row = conn.execute(
+            """SELECT l.id, l.emp_id, l.leave_date, l.leave_type, l.status, e.full_name
+               FROM leaves l LEFT JOIN employees e ON e.emp_id = l.emp_id
+               WHERE l.leave_date = ? AND l.emp_id = ? LIMIT 1""", (tanggal, emp_id)
+        ).fetchone()
+    return dict(row) if row else None
+
+
 def libur_pada(tanggal: str) -> Optional[Dict[str, Any]]:
     """Siapa yang libur pada tanggal itu. Aturan: maksimal 1 karyawan per hari."""
     with get_conn() as conn:
@@ -3679,14 +3963,18 @@ def catat_libur(emp_id: str, tanggal: str, leave_type: str = "other"
     except (TypeError, ValueError):
         return False, "Tanggal harus berformat YYYY-MM-DD (contoh 2026-11-27)."
 
-    sudah = libur_pada(tanggal)
-    if sudah:
-        if sudah["emp_id"] == emp_id:
-            return False, (f"{emp['full_name']} sudah tercatat libur pada "
-                           f"{tanggal} — tidak perlu diinput lagi.")
-        return False, (f"Tanggal {tanggal} sudah dipakai <b>{sudah['full_name']}</b> "
-                       f"({sudah['emp_id']}).\n\n"
-                       "Aturan: <b>hanya 1 karyawan libur per hari</b>. "
+    milik_sendiri = emp_libur_pada(emp_id, tanggal)
+    if milik_sendiri:
+        return False, (f"{emp['full_name']} sudah tercatat libur pada "
+                       f"{tanggal} — tidak perlu diinput lagi.")
+
+    batas = libur_maks_per_hari()
+    seharinya = libur_tercatat(tanggal)
+    if len(seharinya) >= batas:
+        nama_lain = ", ".join(f"<b>{r['full_name'] or r['emp_id']}</b>"
+                              for r in seharinya)
+        return False, (f"Tanggal {tanggal} sudah dipakai {nama_lain}.\n\n"
+                       f"Aturan: <b>maksimal {batas} karyawan libur per hari</b>. "
                        "Pilih tanggal lain, atau hapus libur yang lama dulu.")
 
     status = "AKTIF_HARI_INI" if tanggal == now_wib().strftime("%Y-%m-%d") \
@@ -4314,6 +4602,30 @@ def riwayat_kasbon_semua(limit: int = 20) -> List[Dict[str, Any]]:
             LEFT JOIN employees e ON e.emp_id = ca.emp_id
             ORDER BY ca.id DESC LIMIT ?
             """, (limit,)).fetchall()]
+
+
+def riwayat_kasbon_rentang(mulai: str, selesai: str, limit: int = 100) -> List[Dict[str, Any]]:
+    """Riwayat kasbon semua karyawan berdasarkan TANGGAL INPUT (created_at)."""
+    init_kasbon_cicilan()
+    with get_conn() as conn:
+        return [dict(r) for r in conn.execute(
+            """
+            SELECT ca.id, ca.emp_id, e.full_name, ca.amount, ca.reason, ca.status,
+                   ca.created_at, ca.settled_at, ca.sisa, ca.cicilan, ca.rencana_kali
+            FROM cash_advances ca
+            LEFT JOIN employees e ON e.emp_id = ca.emp_id
+            WHERE substr(ca.created_at,1,10) BETWEEN ? AND ?
+            ORDER BY ca.id DESC LIMIT ?
+            """, (mulai, selesai, limit)).fetchall()]
+
+
+def ringkasan_kasbon_rentang(mulai: str, selesai: str) -> Dict[str, Any]:
+    """Ringkasan nominal kasbon dalam rentang tanggal input."""
+    with get_conn() as conn:
+        r = conn.execute(
+            "SELECT COALESCE(SUM(amount),0) AS t, COUNT(*) AS c FROM cash_advances"
+            " WHERE substr(created_at,1,10) BETWEEN ? AND ?", (mulai, selesai)).fetchone()
+        return {"total": int(r["t"] or 0), "jumlah": int(r["c"] or 0)}
 
 
 def ringkasan_kasbon() -> Dict[str, Any]:

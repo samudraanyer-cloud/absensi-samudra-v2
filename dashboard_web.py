@@ -17,6 +17,7 @@ from fastapi import Form, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 import database as db
+import web_ui
 
 P = ""            # prefix alamat: "" (standalone) atau "/panel" (sub-menu 8000)
 COOKIE = "absensi_sesi"
@@ -56,7 +57,7 @@ CSS = """
   --bg:#070e1a;--bg-2:#0b1424;
   --surface:#0e1a2c;--surface-2:#122239;--surface-3:#172b46;
   --line:#1d3350;--line-soft:#172941;
-  --text:#e8eff8;--dim:#a4b6ca;--mute:#7b8fa5;
+  --text:#e8eff8;--dim:#a4b6ca;--mute:#7b8fa5;--redup:#8ea2b8;
   --teal:#2dd4bf;--sky:#38bdf8;
   --ok:#34d399;--warn:#fbbf24;--bad:#fb7185;
   --r:16px;--r-sm:10px;
@@ -322,27 +323,20 @@ button.danger:hover{background:rgba(251,113,133,.22);color:#fff}
 .tombol-utama:hover{filter:brightness(1.08);text-decoration:none}
 .baris-chip{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0 0}
 .baris-chip .chip{flex:1 1 170px}
-.hari-ini{position:relative;overflow:hidden;padding:clamp(18px,3vw,26px)}
-.hari-ini::before{content:"";position:absolute;inset:0 0 auto;height:4px;
-  background:linear-gradient(90deg,var(--teal),var(--sky))}
-.hari-ini.warn::before{background:linear-gradient(90deg,var(--warn),#fb923c)}
-.hari-ini.bad::before{background:linear-gradient(90deg,var(--bad),#f472b6)}
-.hari-ini h2{display:block;margin:0;font-size:clamp(18px,2.4vw,23px);letter-spacing:-.01em;
+.ringkas-hari{position:relative;padding:clamp(16px,2.6vw,22px) clamp(18px,3vw,26px);
+  background:transparent;border:1px solid var(--line);border-left:3px solid var(--line);
+  border-radius:8px;cursor:default}
+.ringkas-hari.ok{border-left-color:var(--ok)}
+.ringkas-hari.warn{border-left-color:var(--warn)}
+.ringkas-hari.bad{border-left-color:var(--bad)}
+.ringkas-hari:hover{border-color:var(--line)}
+.ringkas-hari h2{display:block;margin:0;font-size:clamp(18px,2.4vw,23px);letter-spacing:-.01em;
   text-transform:none;color:#f2f8ff}
-.hari-ini h2::before{display:none}
+.ringkas-hari h2::before{display:none}
+.ringkas-hari a,.ringkas-hari button{cursor:pointer}
+.sapaan{font-size:12.5px;color:var(--redup);margin:0 0 4px}
 .hari-sub{margin:7px 0 0;color:var(--dim);font-size:14px;line-height:1.6}
 .hari-sub b{color:#fff}
-.tindakan{display:grid;gap:10px;margin-bottom:4px}
-.tindakan-baris{display:flex;align-items:center;gap:12px;flex-wrap:wrap;
-  padding:12px 14px;border:1px solid var(--line-soft);border-radius:12px;
-  background:rgba(255,255,255,.02)}
-.tindakan-baris .ikon{font-size:20px;line-height:1;flex:0 0 auto}
-.tindakan-teks{flex:1 1 220px;min-width:0;font-size:13.5px;color:var(--text)}
-.tindakan-teks b{display:block;font-weight:700}
-.tindakan-baris .tombol-utama{padding:8px 12px;font-size:12.5px}
-@media(max-width:560px){
-  .tindakan-baris .tombol-utama{width:100%}
-}
 details>summary{cursor:pointer;font-weight:700;padding:10px 0}
 .detail-teknis{border:1px solid var(--line-soft);border-radius:14px;background:var(--surface);
   padding:4px 16px 8px;margin-top:22px}
@@ -431,6 +425,7 @@ details>summary{cursor:pointer;font-weight:700;padding:10px 0}
 }
 """
 
+CSS = CSS + "\n" + web_ui.TEMA_PI
 
 _AKTIF = ""
 
@@ -453,12 +448,17 @@ def _layout(judul: str, isi: str, request: Optional[Request] = None) -> str:
         aktif = bagian[0]
     if aktif in ("dashboard", "") and _AKTIF.split(" ")[0].lower() in ("aturan", "slip"):
         aktif = _AKTIF.split(" ")[0].lower()
-    # Data karyawan/kasbon/lembur/toko dikelola lewat bot Telegram; web hanya
-    # ringkasan, aturan bonus, slip gaji, pengaturan server, dan setting aplikasi.
+    # Area DASHBOARD: pemakaian harian (absensi, gaji, bonus, kasbon, libur,
+    # peringkat, ringkasan). Semua urusan konfigurasi server ada di area
+    # TEKNISI (/setup/*), ditautkan lewat satu pintu di bawah.
     navigasi = "".join([
-        tautan("/dashboard", "🏠 Home", "dashboard", aktif),
-        tautan("/setup/pengaturan", "⚙️ Setting", "setup", aktif),
-        tautan("/sistem", "🖥️ Sistem", "sistem", aktif),
+        '<div class="nav-grup"><span class="judul">Dashboard</span>',
+        tautan("/dashboard", "🏠 Ringkasan", "dashboard", aktif),
+        tautan("/dashboard/aturan", "⚙️ Aturan Bonus", "aturan", aktif),
+        tautan("/dashboard/slip", "🧾 Slip Gaji", "slip", aktif),
+        '</div><div class="nav-grup nav-grup-teknisi"><span class="judul">Teknisi</span>',
+        tautan("/setup/pengaturan", "🔧 Teknisi", "setup", aktif),
+        "</div>",
     ])
     kembali = ("" if aktif in ("masuk", "dashboard") else
                f'<a class="nav-back" href="{_U("/dashboard")}" aria-label="Kembali ke Home">'
@@ -639,41 +639,6 @@ def dashboard_ringkasan(request: Request) -> HTMLResponse:
         kelas_hari = ""
         chip_hari = "ℹ️ Menunggu jam absen — belum semua masuk"
         teks_hari = "Masih menunggu karyawan masuk sebelum jam batas."
-    gaji_due = []
-    try:
-        for emp in db.list_employees():
-            per = db.periode_serah_awal(emp)
-            sisa = int(per.get("hari_lebih_awal") or 0)
-            if 0 <= sisa <= 5:
-                gaji_due.append((emp.get("full_name") or emp.get("emp_id") or "-", sisa))
-    except Exception:  # noqa: BLE001
-        gaji_due = []
-    tindakan = []
-    if n_draft:
-        tindakan.append(("🧾", f"{n_draft} slip draf belum diserahkan",
-                         "Slip sudah dibuat tetapi belum diberikan ke karyawan.",
-                         "Lihat slip", "/dashboard/slip"))
-    if n_pending:
-        tindakan.append(("⏳", f"{n_pending} slip menunggu konfirmasi karyawan",
-                         "Karyawan belum menekan tombol terima di Telegram.",
-                         "Lihat slip", "/dashboard/slip"))
-    if gaji_due:
-        nama_due = ", ".join(html.escape(n) for n, _s in gaji_due[:3])
-        sisa_nama = "" if len(gaji_due) <= 3 else f" +{len(gaji_due) - 3} lagi"
-        tindakan.append(("📅",
-                         f"Gaji jatuh tempo ≤ 5 hari: {nama_due}{sisa_nama}",
-                         "Segera siapkan dan serahkan slip gaji.",
-                         "Buka slip", "/dashboard/slip"))
-    tindakan_html = ""
-    if tindakan:
-        baris_tindakan = "".join(
-            f'<div class="tindakan-baris"><span class="ikon">{ikon}</span>'
-            f'<div class="tindakan-teks"><b>{teks}</b>'
-            f'<span class="bantu">{ket}</span></div>'
-            f'<a class="tombol-utama" href="{_U(jalur)}">{label}</a></div>'
-            for ikon, teks, ket, label, jalur in tindakan)
-        tindakan_html = f'<h2>Perlu tindakan</h2><div class="tindakan">{baris_tindakan}</div>'
-
     isi = f"""
     <div class="page-head">
       <div>
@@ -683,8 +648,8 @@ def dashboard_ringkasan(request: Request) -> HTMLResponse:
       </div>
       <div class="page-meta">📅 {hari}</div>
     </div>
-    <section class="card hari-ini {kelas_hari}">
-      <p class="eyebrow">Selamat datang 👋</p>
+    <section class="ringkas-hari {kelas_hari}">
+      <p class="sapaan">Selamat datang 👋</p>
       <h2>Hari ini: {hadir_hari} hadir · {belum_hari} belum absen · {len(libur_rows)} libur</h2>
       <p class="hari-sub">{teks_hari}</p>
       <div class="baris-chip">
@@ -696,7 +661,6 @@ def dashboard_ringkasan(request: Request) -> HTMLResponse:
           <span>{len(libur_rows)} libur<span class="bantu">tercatat libur hari ini</span></span></span>
       </div>
     </section>
-    {tindakan_html}
     <h2>Pintu cepat</h2>
     <div class="pintu">
       <a href="{_U('/dashboard/slip')}"><span class="pintu-icon">🧾</span>

@@ -189,10 +189,10 @@ def _rincian_tutup(row: Dict[str, Any]) -> str:
     status_peta = {"sudah": "sudah", "dipakai": "dipakai"}
     baris: List[str] = []
     belum: List[str] = []
-    for k, label in tt.ITEMS:
+    for k, label in tt.komponen():
         ada = items.get(k)
         if not ada:
-            belum.append(tt.LABEL_ITEM.get(k, label))
+            belum.append(tt.label_dari(k))
             continue
         status = status_peta.get(str(ada.get("status") or ""),
                                  str(ada.get("status") or ""))
@@ -242,6 +242,76 @@ async def _bersih_tutup(bot: Bot, tanggal: str) -> Tuple[int, int]:
     return sukses, gagal
 
 
+def _rincian_bersih(row: Dict[str, Any]) -> str:
+    """Rincian siapa/jam per bagian untuk arsip teks; "" bila belum ada."""
+    import bersih_toko as bt
+
+    try:
+        items = bt.ambil_item(int(row["id"]))
+    except Exception:  # noqa: BLE001 - arsip tidak boleh gagal
+        return ""
+    if not items:
+        return ""
+
+    baris: List[str] = []
+    belum: List[str] = []
+    for k in bt.KUNCI:
+        label = bt.LABEL.get(k, k)
+        ada = items.get(k)
+        if not ada:
+            belum.append(label)
+            continue
+        nama = str(ada.get("oleh_nama") or "").strip() or "-"
+        jam = str(ada.get("at") or "").replace(":", ".")
+        baris.append(f"- {label}: {nama} {jam}".rstrip())
+
+    if belum:
+        baris.append("")
+        baris.append(f"Belum dicentang: {', '.join(belum)}")
+    return "\n".join(baris)
+
+
+async def _bersih_bersih(bot: Bot, tanggal: str) -> Tuple[int, int]:
+    import bersih_toko as bt
+
+    sukses = 0
+    gagal = 0
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM bersih_toko WHERE tanggal=?"
+            " AND (msg_id IS NOT NULL OR laporan_msg_id IS NOT NULL)",
+            (tanggal,)).fetchall()
+    for r in rows:
+        row = dict(r)
+        items = bt.ambil_item(int(row["id"]))
+        teks = bt.render(row, items)
+        rincian = _rincian_bersih(row)
+        if rincian:
+            teks += "\n\n" + rincian
+        judul = "Bersih toko"
+        toko = row.get("shop_name") or row.get("shop_code") or ""
+
+        # 1) hapus pesan checklist
+        if row.get("msg_id") and not await _hapus(bot, row.get("msg_id")):
+            gagal += 1
+            continue
+        # 2) hapus laporan final (besok ikut dibersihkan)
+        if row.get("laporan_msg_id") and not await _hapus(
+                bot, row.get("laporan_msg_id")):
+            gagal += 1
+            continue
+
+        with db.get_conn() as conn:
+            _tulis_arsip(conn, tanggal, "bersih_toko", row["id"], judul, toko,
+                         teks, row.get("msg_id"))
+            conn.execute(
+                "UPDATE bersih_toko SET msg_id=NULL, laporan_msg_id=NULL"
+                " WHERE id=?", (row["id"],))
+        sukses += 1
+        await asyncio.sleep(0.35)
+    return sukses, gagal
+
+
 async def _bersih_notice(bot: Bot, tanggal: str) -> Tuple[int, int]:
     import notice as nt
 
@@ -283,9 +353,11 @@ async def _bersih_notice(bot: Bot, tanggal: str) -> Tuple[int, int]:
 async def bersihkan(bot: Bot, tanggal: str) -> Dict[str, int]:
     """Hapus semua pesan tugas tanggal itu dari channel + arsipkan."""
     init_tabel()
-    hasil = {"jadwal": 0, "tutup_toko": 0, "notice": 0, "gagal": 0}
+    hasil = {"jadwal": 0, "tutup_toko": 0, "bersih_toko": 0, "notice": 0,
+             "gagal": 0}
     for nama, fungsi in (("jadwal", _bersih_jadwal),
                          ("tutup_toko", _bersih_tutup),
+                         ("bersih_toko", _bersih_bersih),
                          ("notice", _bersih_notice)):
         try:
             sukses, gagal = await fungsi(bot, tanggal)
@@ -295,8 +367,8 @@ async def bersihkan(bot: Bot, tanggal: str) -> Dict[str, int]:
             print(f"[pembersih] bersih {nama} error: {exc}", flush=True)
             hasil["gagal"] += 1
     print(f"[pembersih] {tanggal} jadwal={hasil['jadwal']} "
-          f"tutup={hasil['tutup_toko']} notice={hasil['notice']} "
-          f"gagal={hasil['gagal']}", flush=True)
+          f"tutup={hasil['tutup_toko']} bersih={hasil['bersih_toko']} "
+          f"notice={hasil['notice']} gagal={hasil['gagal']}", flush=True)
     return hasil
 
 

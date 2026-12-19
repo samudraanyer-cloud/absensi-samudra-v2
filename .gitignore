@@ -17,3 +17,12 @@ channel-tertahan.log
 # log backup lokal (berisi IP jaringan), bukan bagian aplikasi
 backup_riwayat.txt
 _adm.py
+
+# runtime / state lokal
+.pantau/
+.sistem.json
+notice_state.json
+backup/
+backup_riwayat*.txt
+wa_libur.py.dihapus-*
+-b

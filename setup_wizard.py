@@ -45,6 +45,8 @@ from fastapi.responses import (
 )
 
 import database as db
+import fitur
+import web_ui
 
 try:  # dashboard boleh tidak ada saat uji modul terpisah
     import dashboard_web as dashboard
@@ -1236,6 +1238,32 @@ details .isi-details{padding:4px 16px 16px}
 /* ---------- Kartu status 3 chip ---------- */
 .baris-chip{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 18px}
 .baris-chip .chip{flex:1 1 180px}
+/* ---------- Toggle fitur opsional ---------- */
+.grup-fitur{margin:0 0 18px}
+.baris-fitur{display:flex;align-items:flex-start;gap:14px;padding:12px 14px;
+ border:1px solid var(--garis);border-radius:12px;background:var(--kartu2);margin-bottom:9px}
+.baris-fitur .ket{flex:1;min-width:0}
+.baris-fitur .ket b{display:block;font-size:14px}
+.baris-fitur .ket span{display:block;font-size:12.5px;color:var(--samar);margin-top:2px}
+.baris-fitur.mati{opacity:.55}
+.baris-fitur.anak{margin-left:18px}
+.baris-komponen{display:flex;gap:10px;align-items:center;margin-bottom:10px}
+.baris-komponen input{flex:1;min-width:0}
+.baris-komponen .hapus-komponen{flex:0 0 auto}
+.baris-fitur .selalu{font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;
+ border:1px solid rgba(45,212,191,.45);color:var(--teal);background:rgba(45,212,191,.09);
+ white-space:nowrap;align-self:center}
+.switch{position:relative;display:inline-flex;flex:0 0 auto;align-items:center;
+ cursor:pointer;margin:0}
+.switch input{appearance:none;-webkit-appearance:none;width:42px;height:24px;margin:0;
+ border-radius:999px;border:1px solid var(--garis);background:#0a1524;cursor:pointer;
+ transition:.15s}
+.switch input::before{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;
+ border-radius:50%;background:var(--samar);transition:.15s}
+.switch input:checked{background:var(--teal);border-color:transparent}
+.switch input:checked::before{left:21px;background:#052029}
+.switch input:focus-visible{outline:2px solid var(--langit);outline-offset:2px}
+.switch input:disabled{cursor:not-allowed;opacity:.7}
 """
 
 JS = r"""
@@ -1374,7 +1402,17 @@ JS = r"""
   document.addEventListener('input',function(ev){
     if(ev.target&&/^(cutoff_wd|cutoff_sun|early_bonus|early_bonus_sun|first_bonus)$/.test(ev.target.id))ringkasBonus();
   });
-  document.addEventListener('DOMContentLoaded',function(){toggleTopologi();ringkasBonus();});
+  document.addEventListener('DOMContentLoaded',function(){toggleTopologi();ringkasBonus();
+    var h=document.currentScript&&document.currentScript.closest('header');
+    if(!h)h=document.querySelector('header');
+    if(h){h.setAttribute('data-buka','0');
+      var b=h.querySelector('.nav-toggle');
+      if(b){b.addEventListener('click',function(){
+        var o=h.getAttribute('data-buka')==='1';
+        h.setAttribute('data-buka',o?'0':'1');
+        b.setAttribute('aria-expanded',o?'false':'true');
+      });}}
+  });
 })();
 """
 
@@ -1383,28 +1421,74 @@ def _kerangka(judul: str, isi: str, *, refresh: int | None = None,
               nav: bool = True) -> str:
     nama = _env_get("NAMA_USAHA", "Samudra Fotokopi & Percetakan")
     mode = _mode()
-    tautan = ""
-    if nav:
-        tautan = ('<nav><a class="nav-back" href="/dashboard">‹ Kembali</a>'
-                  + '<a href="/dashboard">🏠 Home</a>'
-                  + '<a class="on" href="/setup/pengaturan" aria-current="page">⚙️ Setting</a>'
-                  + '<a href="/panel/sistem">🖥️ Sistem</a>'
-                  + '<span class="nav-sep" aria-hidden="true"></span>'
-                  + '<a href="/setup/terpasang">📋 Ringkasan terpasang</a>'
-                  + '<a href="/setup/status">🩺 Status</a>'
-                  + '<a href="/setup/keluar">🚪 Keluar</a></nav>')
+    tautan = _nav_setup(judul) if nav else ""
     meta = f'<meta http-equiv="refresh" content="{int(refresh)}">' if refresh else ""
     return f"""<!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0b1424">{meta}
-<title>{e(judul)} — {e(nama)}</title><style>{CSS}</style></head><body>
+<meta name="theme-color" content="#0b0f14">{meta}
+<title>{e(judul)} — {e(nama)}</title><style>{CSS}{web_ui.TEMA_PI}</style></head><body>
 <header><div class="brand"><span class="brand-mark">🧭</span>
 <div class="brand-text"><h1>{e(nama)}</h1>
-<p>{'Pemasangan awal' if mode == 'pasang' else 'Panel konfigurasi'}</p></div></div>
+<p>{'Pemasangan awal' if mode == 'pasang' else 'Panel konfigurasi'}</p></div>
+<button type="button" class="nav-toggle" aria-label="Buka menu"
+ aria-expanded="false"><span>Menu</span></button></div>
 {tautan}</header><main>{isi}</main>
 <footer class="foot"><span>Absensi Samudra v2</span>
 <span>{'Mode pemasangan' if mode == 'pasang' else 'Mode panel'} · setup wizard</span>
 </footer><script>{JS}</script></body></html>"""
+
+
+def _nav_setup(judul: str) -> str:
+    """Navigasi TEKNISI vertikal berkelompok (ala Pi-hole Settings)."""
+    def tautan(jalur: str, teks: str, aktif: bool) -> str:
+        kelas = ' class="on"' if aktif else ""
+        cur = ' aria-current="page"' if aktif else ""
+        return f'<a{kelas} href="{jalur}"{cur}>{teks}</a>'
+
+    langkah = "".join(
+        tautan(f"/setup/langkah/{i}", f"{i}. {nama}", judul.startswith(f"Langkah {i}"))
+        for i, nama in enumerate(
+            ["Identitas", "Telegram", "Cabang", "Jam & Bonus"], 1)
+    )
+    grup_umum = (
+        '<div class="nav-grup"><span class="judul">Umum</span>'
+        + tautan("/dashboard", "🏠 Ringkasan", False)
+        + tautan("/setup/pengaturan", "⚙️ Pengaturan Aplikasi",
+                 judul.startswith("Pengaturan"))
+        + tautan("/setup/terpasang", "📋 Ringkasan terpasang",
+                 judul.startswith("Ringkasan"))
+        + tautan("/setup/status", "🩺 Status sistem",
+                 judul.startswith("Status"))
+        + "</div>"
+    )
+    grup_langkah = (
+        '<div class="nav-grup"><span class="judul">Checklist &amp; Tugas</span>'
+        + langkah
+        + tautan("/setup/komponen", "📋 Checklist tutup toko",
+                 judul.startswith("Checklist"))
+        + tautan("/setup/fitur", "🧩 Fitur opsional",
+                 judul.startswith("Fitur"))
+        + "</div>"
+    )
+    grup_aman = (
+        '<div class="nav-grup"><span class="judul">Keamanan</span>'
+        + tautan("/setup/langkah/5", "5. Keamanan",
+                 judul.startswith("Langkah 5"))
+        + "</div>"
+    )
+    grup_teknis = (
+        '<div class="nav-grup nav-grup-teknisi"><span class="judul">Sistem</span>'
+        + '<a href="/panel/sistem">🖥️ Sistem server</a>'
+        + '<a href="/panel/log">📜 Log</a>'
+        + '<a href="/panel/backup">💾 Backup</a>'
+        + '<a href="/panel/db">🗄️ Database</a>'
+        + '<a href="/panel/diagnosa">🩺 Diagnosa</a>'
+        + '<a class="nav-exit" href="/setup/keluar">🚪 Keluar</a>'
+        + "</div>"
+    )
+    return ('<nav aria-label="Navigasi teknisi">'
+            + '<a class="nav-back" href="/dashboard">‹ Kembali ke dashboard</a>'
+            + grup_umum + grup_langkah + grup_aman + grup_teknis + "</nav>")
 
 
 def _flash(request: Request) -> str:
@@ -2816,7 +2900,9 @@ async def setup_terapkan(request: Request):
     return RedirectResponse("/setup/selesai", status_code=303)
 
 
-def _kartu_atur(n: int, ikon: str, judul: str, ringkas: str) -> str:
+def _kartu_atur(n: int, ikon: str, judul: str, ringkas: str,
+                href: str | None = None) -> str:
+    tujuan = href or f"/setup/langkah/{n}"
     return (f'<section class="kartu kartu-atur">'
             f'<div class="dalam">'
             f'<div class="ikon-besar">{ikon}</div>'
@@ -2824,8 +2910,95 @@ def _kartu_atur(n: int, ikon: str, judul: str, ringkas: str) -> str:
             f'<h3><span class="nomor">{n}</span> {e(judul)}</h3>'
             f'<div class="petunjuk" style="margin:0">{ringkas}</div></div></div>'
             f'<div class="kaki">'
-            f'<a class="tombol mini tombol-utama" href="/setup/langkah/{n}">'
+            f'<a class="tombol mini tombol-utama" href="{e(tujuan)}">'
             f'Periksa &amp; ubah</a></div></section>')
+
+
+def _tutup_toko():
+    """Impor tutup_toko secara malas agar wizard tetap bisa dimuat sendiri."""
+    import tutup_toko
+    return tutup_toko
+
+
+def _baris_komponen(label: str) -> str:
+    return (
+        '<div class="baris-komponen">'
+        f'<input type="text" name="label" value="{e(label)}" '
+        'maxlength="40" placeholder="Nama komponen (kosongkan untuk hapus)" '
+        'aria-label="Label komponen">'
+        '<button type="button" class="mini naik-komponen" title="Naikkan">▲</button>'
+        '<button type="button" class="mini turun-komponen" title="Turunkan">▼</button>'
+        '<button type="button" class="mini bahaya hapus-komponen" '
+        'title="Hapus baris">✕</button></div>'
+    )
+
+
+def _halaman_komponen(request: Request) -> HTMLResponse:
+    tt = _tutup_toko()
+    komponen = tt.komponen()
+    tambah = request.query_params.get("tambah") == "1"
+    baris = [_baris_komponen(label) for _k, label in komponen]
+    if tambah:
+        baris.append(_baris_komponen(""))
+    ambang = tt.ambang_materai()
+    uang = tt.uang_materai()
+    isi = f"""<div class="kepala"><p class="eyebrow">Pusat pengaturan</p>
+<h1 class="judul">Checklist Tutup Toko</h1>
+<p class="sub">Atur komponen yang dicentang tiap tutup toko dan angka materai.
+Urutan di sini menentukan urutan tombol di bot.</p></div>{_flash(request)}
+<form method="post" action="/setup/komponen">
+<section class="kartu">
+<h3>Komponen checklist</h3>
+<p class="petunjuk">Kosongkan label untuk menghapus baris. Minimal 1, maksimal 12
+komponen.</p>
+<div id="daftar-komponen">{''.join(baris)}</div>
+<div class="aksi" style="margin-top:12px">
+  <button type="button" class="mini" id="tambah-komponen">➕ Tambah komponen</button>
+</div>
+<div class="catatan">Perubahan berlaku untuk checklist BERIKUTNYA. Laporan yang
+sudah ada tidak berubah.</div>
+</section>
+<section class="kartu">
+<h3>Angka materai</h3>
+<div class="baris">
+  <div><label for="ambang">Ambang peringatan materai (pcs)</label>
+  <input id="ambang" name="ambang" type="number" min="1" max="100000"
+    value="{e(ambang)}" required></div>
+  <div><label for="uang">Uang yang disisakan untuk materai</label>
+  <input id="uang" name="uang" type="text" maxlength="20"
+    value="{e(uang)}" placeholder="300rb"></div>
+</div>
+<div class="catatan">Bila sisa materai di bawah ambang, laporan mengingatkan
+menyisakan uang sejumlah ini untuk beli materai besok pagi.</div>
+</section>
+<div class="aksi"><button class="utama" type="submit">💾 Simpan</button>
+<a class="tombol" href="/setup/pengaturan">← Pengaturan</a></div>
+</form>
+<script>
+(function(){{
+  var daftar=document.getElementById('daftar-komponen');
+  var contoh={json.dumps(_baris_komponen(""))};
+  var tambah=document.getElementById('tambah-komponen');
+  if(tambah){{
+    tambah.addEventListener('click',function(){{
+      daftar.insertAdjacentHTML('beforeend',contoh);
+      var input=daftar.lastElementChild.querySelector('input');
+      if(input)input.focus();
+    }});
+  }}
+  daftar.addEventListener('click',function(ev){{
+    var tombol=ev.target.closest('.hapus-komponen');
+    if(tombol){{var baris=tombol.closest('.baris-komponen');if(baris)baris.remove();return;}}
+    var naik=ev.target.closest('.naik-komponen');
+    if(naik){{var b=naik.closest('.baris-komponen');if(b&&b.previousElementSibling)
+      b.parentNode.insertBefore(b,b.previousElementSibling);return;}}
+    var turun=ev.target.closest('.turun-komponen');
+    if(turun){{var c=turun.closest('.baris-komponen');if(c&&c.nextElementSibling)
+      c.parentNode.insertBefore(c.nextElementSibling,c);return;}}
+  }});
+}})();
+</script>"""
+    return HTMLResponse(_kerangka("Checklist Tutup Toko", isi))
 
 
 def _halaman_pengaturan(request: Request) -> HTMLResponse:
@@ -2881,11 +3054,17 @@ Pilih bagian yang ingin diperiksa, lalu ikuti langkahnya.</p></div>{_flash(reque
     <span>Toko aktif: <b>{len(aktif)}</b>
     <span class="bantu">Toko yang sedang dipantau aplikasi.</span></span></div>
 </div>
+<div class="ringkas-status" aria-label="Ringkasan status">
+  <span class="pil {'ok' if token_ada else 'bad'}">Bot: {'AKTIF' if token_ada else 'NONAKTIF'}</span>
+  <span class="pil {'warn' if _env_get('TEST_MODE', '0') in ('1','true','yes','on') else 'neutral'}">Mode uji: {'AKTIF' if _env_get('TEST_MODE', '0') in ('1','true','yes','on') else 'NONAKTIF'}</span>
+  <span class="pil {'ok' if sandi else 'bad'}">Sandi: {'SUDAH' if sandi else 'BELUM'}</span>
+</div>
 <h2>Untuk admin</h2>
-<p class="petunjuk">Lima bagian utama. Klik "Periksa &amp; ubah" pada bagian yang
-ingin diperbaiki.</p>
+<p class="petunjuk">Tujuh bagian utama. Klik "Periksa &amp; ubah" pada bagian yang
+ingin diperbaiki. Mematikan fitur opsional menyembunyikan tombolnya di bot
+&amp; panel.</p>
 <div class="daftar-atur">
-{_kartu_atur(1, "🏪", "Identitas &amp; alamat",
+{_kartu_atur(1, "🏪", "Identitas",
   f"Nama usaha <b>{e(_env_get('NAMA_USAHA', '-'))}</b> · bot {e(_env_get('BOT_URL', '-'))}<br>"
   f"Host/port {e(_env_get('HOST', '0.0.0.0'))}:{e(_env_get('PORT', '8000'))} · "
   f"alamat absen {e(_env_get('LOCAL_API_BASE_URL', '-'))}")}
@@ -2902,10 +3081,22 @@ ingin diperbaiki.</p>
   f"Cutoff Sen–Sab <b>{e(jam('cutoff_wd'))}</b> · Minggu <b>{e(jam('cutoff_sun'))}</b><br>"
   f"Bonus datang awal {rp('early_bonus')} (Minggu {rp('early_bonus_sun')}) · "
   f"juara 1/2/3 {rp('first_bonus')}/{rp('second_bonus')}/{rp('third_bonus')}")}
-{_kartu_atur(5, "🔐", "Keamanan &amp; terapkan",
+{_kartu_atur(5, "🔐", "Keamanan",
   f"Sandi dashboard <b>{'sudah diatur' if sandi else 'BELUM diatur'}</b> · "
   f"token panel {'ada' if _env_get('PANEL_TOKEN') else 'memakai sandi dashboard'}<br>"
   "Ganti sandi, lalu simpan. Restart layanan hanya perlu bila mengubah port/host.")}
+{_kartu_atur(6, "🧩", "Fitur opsional",
+  f"<b>{sum(1 for v in fitur.semua().values() if v)}</b> dari "
+  f"<b>{len(fitur.DAFTAR)}</b> fitur aktif.<br>"
+  "Mematikan fitur menyembunyikan tombolnya di bot &amp; panel.",
+  href="/setup/fitur")}
+{_kartu_atur(7, "📋", "Checklist tutup toko",
+  f"{len(_tutup_toko().komponen())} komponen · ambang materai "
+  f"{_tutup_toko().ambang_materai()} pcs · sisakan {_tutup_toko().uang_materai()}",
+  href="/setup/komponen")}
+{_kartu_atur(8, "💾", "Terapkan",
+  "Simpan seluruh perubahan konfigurasi dan jalankan ulang layanan bila perlu.",
+  href="/setup/langkah/5")}
 </div>
 <details>
   <summary>⚙️ Pengaturan teknis (untuk teknisi)</summary>
@@ -2932,6 +3123,46 @@ ingin diperbaiki.</p>
     return HTMLResponse(_kerangka("Pengaturan Aplikasi", isi))
 
 
+@router.get("/setup/komponen", response_class=HTMLResponse)
+async def setup_komponen(request: Request):
+    tolak = _tolak_akses(request)
+    if tolak:
+        return tolak
+    try:
+        return _halaman_komponen(request)
+    except Exception as exc:  # noqa: BLE001
+        return HTMLResponse(_kerangka(
+            "Checklist Tutup Toko",
+            f'<section class="kartu"><h1 class="judul">Gagal memuat</h1>'
+            f'<p class="sub">gagal: {e(exc)}</p></section>'), status_code=200)
+
+@router.post("/setup/komponen")
+async def setup_komponen_simpan(request: Request):
+    tolak = _tolak_akses(request)
+    if tolak:
+        return tolak
+    tt = _tutup_toko()
+    form = await request.form()
+    labels = form.getlist("label") if hasattr(form, "getlist") else []
+    daftar = [{"label": str(x).strip()} for x in labels if str(x).strip()]
+    galat = tt.simpan_komponen(daftar)
+    if galat:
+        return RedirectResponse(
+            "/setup/komponen?err=" + urllib.parse.quote(galat), status_code=303)
+    ambang_raw = _ambil(form, "ambang")
+    try:
+        ambang = int(ambang_raw)
+    except (TypeError, ValueError):
+        ambang = 0
+    if 0 < ambang <= 100000:
+        db.set_app_state(tt.KUNCI_AMBANG, str(ambang))
+    uang = _ambil(form, "uang")
+    if 1 <= len(uang) <= 20:
+        db.set_app_state(tt.KUNCI_UANG, uang)
+    return RedirectResponse(
+        "/setup/komponen?ok=" + urllib.parse.quote("Pengaturan checklist disimpan."),
+        status_code=303)
+
 @router.get("/setup/pengaturan", response_class=HTMLResponse)
 async def setup_pengaturan(request: Request):
     tolak = _tolak_akses(request)
@@ -2943,6 +3174,95 @@ async def setup_pengaturan(request: Request):
         return HTMLResponse(_kerangka(
             "Pengaturan", f'<section class="kartu"><h1 class="judul">Gagal memuat</h1>'
             f'<p class="sub">gagal: {e(exc)}</p></section>'), status_code=200)
+
+
+def _halaman_fitur(request: Request) -> HTMLResponse:
+    """Halaman toggle fitur opsional, dikelompokkan per grup."""
+    semua = fitur.semua()
+    total = len(fitur.DAFTAR)
+    nyala = sum(1 for v in semua.values() if v)
+    kartu = []
+    for nama_grup, daftar in fitur.grup().items():
+        baris = []
+        for f in daftar:
+            kunci = f["kunci"]
+            anak = bool(f.get("induk"))
+            kelas = "baris-fitur" + (" anak" if anak else "")
+            if anak and not f["induk_aktif"]:
+                kelas += " mati"
+            if f["terkunci"]:
+                kontrol = '<span class="selalu">selalu aktif</span>'
+            else:
+                dicentang = " checked" if f["aktif"] else ""
+                dimatikan = " disabled" if (anak and not f["induk_aktif"]) else ""
+                kontrol = (
+                    f'<label class="switch"><input type="checkbox" role="switch"'
+                    f' name="f_{e(kunci)}" value="1"{dicentang}{dimatikan}></label>'
+                )
+            ket = e(f.get("keterangan") or "")
+            induk_teks = ""
+            if anak and not f["induk_aktif"]:
+                induk_teks = (f'<span>Nyalakan {e(f.get("induk_label") or "")} '
+                              "dulu.</span>")
+            baris.append(
+                f'<div class="{kelas}"><div class="ket">'
+                f'<b>{e(f["label"])}</b>'
+                f'<span>{ket}</span>{induk_teks}'
+                f'</div>{kontrol}</div>'
+            )
+        kartu.append(
+            f'<section class="kartu"><h3>{e(nama_grup)}</h3>'
+            f'<div class="grup-fitur">{"".join(baris)}</div></section>'
+        )
+    isi = (
+        '<div class="kepala"><p class="eyebrow">Pusat pengaturan</p>'
+        '<h1 class="judul">Fitur Opsional</h1>'
+        f'<p class="sub">{nyala} dari {total} fitur aktif. Matikan fitur yang '
+        "tidak dipakai; tombolnya akan hilang dari bot dan panel admin.</p></div>"
+        + _flash(request)
+        + "".join(kartu)
+        + '<form method="post" action="/setup/fitur">'
+        '<div class="aksi"><button class="utama" type="submit">💾 Simpan</button>'
+        '<a class="tombol" href="/setup/pengaturan">← Pengaturan</a></div></form>'
+    )
+    return HTMLResponse(_kerangka("Fitur Opsional", isi))
+
+
+@router.get("/setup/fitur", response_class=HTMLResponse)
+async def setup_fitur(request: Request):
+    tolak = _tolak_akses(request)
+    if tolak:
+        return tolak
+    try:
+        return _halaman_fitur(request)
+    except Exception as exc:  # noqa: BLE001
+        return HTMLResponse(_kerangka(
+            "Fitur Opsional", f'<section class="kartu"><h1 class="judul">Gagal memuat</h1>'
+            f'<p class="sub">gagal: {e(exc)}</p></section>'), status_code=200)
+
+
+@router.post("/setup/fitur")
+async def setup_fitur_simpan(request: Request):
+    tolak = _tolak_akses(request)
+    if tolak:
+        return tolak
+    form = await request.form()
+    diubah = 0
+    for kunci, info in fitur.DAFTAR.items():
+        if info.get("terkunci"):
+            continue
+        induk = info.get("induk")
+        if induk and not fitur.aktif(induk):
+            # Anak dari induk mati tidak bisa diubah dari halaman ini.
+            continue
+        nyala = _ambil(form, f"f_{kunci}") == "1"
+        if nyala != fitur.aktif(kunci):
+            fitur.atur(kunci, nyala)
+            diubah += 1
+    msg = (f"{diubah} fitur diperbarui." if diubah
+           else "Tidak ada perubahan fitur.")
+    return RedirectResponse(
+        "/setup/fitur?ok=" + urllib.parse.quote(msg), status_code=303)
 
 
 @router.get("/setup/terpasang", response_class=HTMLResponse)
