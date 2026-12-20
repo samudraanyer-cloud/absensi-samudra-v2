@@ -172,6 +172,51 @@ async def _bersih_jadwal(bot: Bot, tanggal: str) -> Tuple[int, int]:
             conn.execute("UPDATE jadwal_tugas SET msg_id=NULL WHERE id=?", (row["id"],))
         sukses += 1
         await asyncio.sleep(0.35)
+
+    # Bersihkan pesan pembuka (disimpan di app_state, bukan baris jadwal_tugas).
+    try:
+        with db.get_conn() as conn:
+            pembuka_rows = conn.execute(
+                "SELECT kunci, nilai FROM app_state"
+                " WHERE kunci LIKE 'jadwal_pembuka_msg:%'").fetchall()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[pembersih] baca pembuka gagal: {exc}", flush=True)
+        pembuka_rows = []
+    nama_tugas = {}
+    try:
+        nama_tugas = {t["key"]: t.get("nama") or t["key"]
+                      for t in jt.aturan_aktif()}
+    except Exception:  # noqa: BLE001 - fallback ke key
+        nama_tugas = {}
+    prefix = "jadwal_pembuka_msg:"
+    akhir = f":{tanggal}"
+    gagal_pembuka = 0
+    for r in pembuka_rows:
+        kunci = str(r["kunci"] or "")
+        if not kunci.startswith(prefix) or not kunci.endswith(akhir):
+            continue
+        key = kunci[len(prefix):-len(akhir)]
+        if not key:
+            continue
+        try:
+            msg_id = int(r["nilai"])
+        except (TypeError, ValueError):
+            continue
+        judul = nama_tugas.get(key) or key
+        teks = jt.PEMBUKA.get(key) or ""
+        if not await _hapus(bot, msg_id):
+            gagal_pembuka += 1
+            continue
+        with db.get_conn() as conn:
+            _tulis_arsip(conn, tanggal, "jadwal_pembuka", key, judul, "",
+                         teks, msg_id)
+        db.hapus_app_state(kunci)
+        sukses += 1
+        await asyncio.sleep(0.35)
+    if gagal_pembuka:
+        gagal += gagal_pembuka
+        print(f"[pembersih] {tanggal} pembuka gagal={gagal_pembuka}",
+              flush=True)
     return sukses, gagal
 
 

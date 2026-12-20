@@ -66,6 +66,10 @@ PEMBUKA = {
     "stok_opname": "Harapkan semua toko melakukan stok opname, secara bertahap.",
 }
 
+
+def _kunci_pembuka_msg(key: str, tanggal: str) -> str:
+    return f"jadwal_pembuka_msg:{key}:{tanggal}"
+
 # Belanja materai di kantor pos makan 30-120 menit. Jangan ditanya ulang
 # terlalu cepat, karyawan malah merasa dikejar saat masih di jalan.
 BELI_MIN_MENIT = 30
@@ -988,7 +992,11 @@ async def jadwal_loop(bot: Bot) -> None:
                         if ada_hari_ini(tanggal, key, kode):
                             continue
                         if pembuka_teks and not pembuka_terkirim:
-                            await kirim_channel(bot, pembuka_teks)
+                            kirim = await kirim_channel(bot, pembuka_teks)
+                            if kirim:
+                                db.set_app_state(
+                                    _kunci_pembuka_msg(key, tanggal),
+                                    str(int(kirim.message_id)))
                             db.set_app_state(pembuka_key, "1")
                             pembuka_terkirim = True
                             print(f"[jadwal] pembuka {tanggal} {key}", flush=True)
@@ -1020,7 +1028,11 @@ async def jadwal_loop(bot: Bot) -> None:
                     # yang benar-benar dikirim. Tidak dikirim kalau tidak ada baris
                     # yang dikirim (semua lewat) — kondisi itu ditangani di atas.
                     if pembuka_teks and not pembuka_terkirim:
-                        await kirim_channel(bot, pembuka_teks)
+                        kirim = await kirim_channel(bot, pembuka_teks)
+                        if kirim:
+                            db.set_app_state(
+                                _kunci_pembuka_msg(key, tanggal),
+                                str(int(kirim.message_id)))
                         db.set_app_state(pembuka_key, "1")
                         pembuka_terkirim = True
                         print(f"[jadwal] pembuka {tanggal} {key}", flush=True)
