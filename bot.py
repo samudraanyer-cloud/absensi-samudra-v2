@@ -368,13 +368,17 @@ def kb_main(emp: Dict[str, Any]) -> InlineKeyboardMarkup:
     rows = [[_tombol("📍 Absen", "menu:absen")],
             [_tombol("🚶 Pindah Jaga", "pj:menu")]]
     pasangan = []
-    bonus = _tombol("🎁 Bonus", "menu:bonus") if _fitur.aktif("bonus") else None
+    if _fitur.aktif("bonus"):
+        bonus = _tombol("🎁 Bonus & Peringkat", "menu:bonus")
+    elif _fitur.aktif("peringkat"):
+        bonus = _tombol("🏆 Peringkat", "admin:ranking")
+    else:
+        bonus = None
     kasbon = _tombol("💸 Kasbon", "menu:kasbon") if _fitur.aktif("kasbon") else None
     libur = _tombol("🏖️ Libur", "menu:libur") if _fitur.aktif("libur") else None
     lembur = _tombol("🌙 Lembur", "menu:lembur") if _fitur.aktif("lembur") else None
     ganti = _tombol("👤 Ganti Nama", "menu:ubah_data")
-    peringkat = _tombol("🏆 Peringkat", "admin:ranking") if _fitur.aktif("peringkat") else None
-    for kiri, kanan in ((bonus, kasbon), (libur, lembur), (ganti, peringkat)):
+    for kiri, kanan in ((bonus, kasbon), (libur, lembur), (ganti, None)):
         if kiri and kanan:
             pasangan.append((kiri.text, kiri.callback_data, kanan.text, kanan.callback_data))
         elif kiri:
@@ -1013,6 +1017,7 @@ def kb_menu_bonus() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="🧾 Riwayat Gaji", callback_data="gaji:riwayat"),
         ])
     rows.append([InlineKeyboardButton(text="🏆 Bonus Terbanyak", callback_data="rank:bonus")])
+    rows.append([InlineKeyboardButton(text="🏆 Peringkat Karyawan", callback_data="admin:ranking")])
     rows.append([InlineKeyboardButton(text="❓ Tentang Bonus", callback_data="bonus:tentang")])
     rows.append([InlineKeyboardButton(text="↩️ Menu Absen", callback_data="back:home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -1025,7 +1030,7 @@ async def cb_menu_bonus(cb: CallbackQuery) -> None:
         return
     await _render(
         cb,
-        "<b>🎁 Bonus & Gaji</b>\n"
+        "<b>🎁 Bonus, Gaji & Peringkat</b>\n"
         f"{GARIS}\n"
         f"Saldo bonus : <b>{fmt_rp(emp['bonus_balance']).lstrip('+')}</b>\n\n"
         "Pilih informasi:",
