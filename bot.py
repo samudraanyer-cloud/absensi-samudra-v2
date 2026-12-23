@@ -9798,6 +9798,69 @@ async def msg_rule_value(message: Message, state: FSMContext) -> None:
 
 _EMOJI_GAJI = ["💸", "💰", "🧾", "🤑", "💵", "🎉", "📣"]
 
+_PENUTUP_GAJIAN = [
+    "Segera siapkan uangnya ya, Bos! 🏃‍♂️💨",
+    "Jangan lupa print amplopnya juga ya 📄✨",
+    "Siapkan sebelum karyawan nanya 😄",
+    "Uangnya disiapkan, senyumnya juga 😁",
+    "Cek dulu pecahan kecilnya biar gampang bagi-bagi 💵",
+    "Sisa pecahan seribu jangan sampai kehabisan ya 💰",
+    "Tukar pecahan besar di awal biar repotnya berkurang 🏦",
+    "Lebih baik kelebihan pecahan daripada kekurangan 💸",
+    "Uang tunai ditaruh dulu di tempat yang aman 🔒",
+    "Kas toko malam ini diprioritaskan buat gaji dulu 🧾",
+    "Hitung kas sebelum tutup toko biar pasti cukup 🧮",
+    "Pisahkan uang gaji dari kas harian biar nggak campur 🗃️",
+    "Siapkan amplop satu per satu sesuai daftar ini ✉️",
+    "Print slip gajinya sekalian biar rapi buat arsip 🖨️",
+    "Cocokkan nominal slip sama isi amplopnya ya ✅",
+    "Sebelum ditutup, cek lagi jumlah per orangnya 👀",
+    "Daftar ini dipakai buat cek satu-satu saat bayar 📋",
+    "Jangan lupa tanda tangan di slip sebelum uang diserahkan ✍️",
+    "Jangan sampai ada nama yang kelewat di malam ini 🔍",
+    "Susun amplop sesuai urutan nama biar nggak tertukar 🗂️",
+    "Nama di amplop ditulis jelas supaya nggak keliru 🖊️",
+    "Kalau ada perubahan nominal, langsung koreksi slipnya 🔧",
+    "Cek tanggal periodenya biar nggak salah bayar 📅",
+    "Simpan satu salinan slip buat berjaga-jaga 📁",
+    "Hitungan gaji dicek ulang sebelum amplop ditutup 🧾",
+    "Cek ulang tanggal masuknya sebelum hitung gaji 📆",
+    "Pastikan potongan dan tunjangan sudah masuk hitungan ✅",
+    "Cocokkan total gaji dengan angka di daftar ini 🧮",
+    "Kalau angka masih ragu, cek lagi sebelum bayar 🔢",
+    "Hitungan beres baru serahkan ke masing-masing orang 👍",
+    "Cek dulu siapa yang sudah lunas biar nggak bayar dua kali 🚫",
+    "Selisih kecil pun sebaiknya dicek sampai jelas 🔎",
+    "Malam ini bayar santai, Bos, nggak perlu buru-buru 🌙",
+    "Bagi gajinya pelan-pelan, sambil ngobrol santai 😊",
+    "Amplop sudah siap, tinggal tunggu pulang kerja 🌆",
+    "Pecahan pas bikin mereka makin senang menerimanya 😄",
+    "Malam gajian begini paling seru kalau rapi ✨",
+    "Sapa mereka satu-satu saat serahkan gajinya 🤝",
+    "Uang sudah disiapkan, tinggal serahkan malam ini ⏳",
+    "Biar semua pulang senang, cek nama satu-satu ya 🙌",
+    "Tunggu sampai mereka selesai kerja baru mulai bagi 🕘",
+    "Senyum mereka biasanya mulai saat amplop dibuka 😁",
+    "Cek lagi daftar ini sebelum uang mulai keluar, Bos 👌",
+    "Jangan sampai ada yang terlewat dari daftar malam ini 📝",
+    "Satu nama satu amplop, hitung sampai habis daftar ✔️",
+    "Sebelum pulang, pastikan semua sudah menerima gaji 🏠",
+    "Kalau ada yang cuti, tanyakan dulu cara serahnya 💬",
+    "Tandai yang sudah dibayar supaya nggak bayar dua kali ✏️",
+    "Cek satu per satu, jangan hanya mengandalkan ingatan 🧠",
+    "Kalau ada yang belum lunas, tandai dulu di buku 📒",
+    "Selesai bagi gaji, tutup kas dan hitung sisa uangnya 🔐",
+    "Daftar ini dibaca pelan-pelan sebelum amplop dibagikan 📖",
+    "Bos, siapkan dompet kas sebelum jam pulang tiba ⏰",
+    "Malam ini semua beres, tinggal senyum santai 😌",
+    "Gaji tepat waktu bikin suasana toko makin nyaman 🪴",
+    "Nggak perlu panik, masih ada waktu buat siap-siap 🕰️",
+    "Siapkan semuanya sekarang, besok pagi lega rasanya 🌤️",
+    "Kalau ada yang nanya nominal, tunjukkan slipnya saja 🧾",
+    "Rapi dari hitungan sampai serah terima, Bos 👏",
+    "Terakhir dicek lagi, baru deh kas ditutup pelan-pelan ✅",
+]
+
 
 def _siapa_gajian_tanggal(hari_tempo: str) -> list:
     """Karyawan yang jatuh tempo gajiannya pada tanggal itu (belum lunas)."""
@@ -9845,12 +9908,7 @@ def _teks_pengingat_gajian(daftar: list, hari: str) -> str:
             f"    Periode {x['label']} · <b>{fmt_rp(nilai)}</b>\n"
             f"    Status slip: {x['status']}"
         )
-    ekor = random.choice([
-        "Segera siapkan uangnya ya, Bos! 🏃‍♂️💨",
-        "Jangan lupa print amplopnya juga ya 📄✨",
-        "Siapkan sebelum karyawan nanya 😄",
-        "Uangnya disiapkan, senyumnya juga 😁",
-    ])
+    ekor = random.choice(_PENUTUP_GAJIAN)
     return (f"{kepala}\n{GARIS}\n"
             f"Tanggal : <code>{d}/{m}</code>\n"
             f"Jumlah  : <b>{len(daftar)}</b> karyawan\n{GARIS}\n"
