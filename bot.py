@@ -7485,11 +7485,20 @@ def _rentang_lap(s: dict) -> tuple:
     return mulai.isoformat(), akhir.isoformat()
 
 
+def _tgl_id(iso: str) -> str:
+    """'2026-12-27' -> '27-12-2026' (tanggal-bulan-tahun)."""
+    t = str(iso or "")[:10]
+    try:
+        return datetime.strptime(t, "%Y-%m-%d").strftime("%d-%m-%Y")
+    except ValueError:
+        return t
+
+
 def _judul_periode_lap(s: dict) -> str:
     mulai, selesai = _rentang_lap(s)
     if s.get("mulai"):
-        return "%s s/d %s" % (mulai, selesai)
-    return "%s · %s s/d %s" % (_label_bulan_lap(s), mulai, selesai)
+        return "%s s/d %s" % (_tgl_id(mulai), _tgl_id(selesai))
+    return "%s · %s s/d %s" % (_label_bulan_lap(s), _tgl_id(mulai), _tgl_id(selesai))
 
 
 def _teks_laporan_bonus_hari_ini(tanggal: str | None = None) -> str:
@@ -7602,26 +7611,26 @@ def _teks_laporan(s: dict) -> str:
     else:
         for row in d["data"]:
             if jenis == "gaji":
-                teks += (f"• <code>{row['tanggal']}</code> <b>{row['nama'] or row['emp_id']}</b>"
+                teks += (f"• <code>{_tgl_id(row['tanggal'])}</code> <b>{row['nama'] or row['emp_id']}</b>"
                          f" — {fmt_rp(row['net_salary']).lstrip('+')}"
                          f" ({row['periode']})\n")
             elif jenis == "bonus":
-                teks += (f"• <code>{row['tanggal']}</code> <b>{row['nama'] or row['emp_id']}</b>"
+                teks += (f"• <code>{_tgl_id(row['tanggal'])}</code> <b>{row['nama'] or row['emp_id']}</b>"
                          f" — {fmt_rp_tanda(row['amount'])}"
                          + (f" <i>{row['notes']}</i>" if row["notes"] else "") + "\n")
             elif jenis == "absen":
-                teks += (f"• <code>{row['tanggal']}</code> {row['check_in_time']} "
+                teks += (f"• <code>{_tgl_id(row['tanggal'])}</code> {row['check_in_time']} "
                          f"<b>{row['nama'] or row['emp_id']}</b>"
                          + (f" · +{fmt_rp(row['bonus_awarded']).lstrip('+')}"
                             if row["bonus_awarded"] else "") + "\n")
             elif jenis == "libur":
-                teks += (f"• <code>{row['tanggal']}</code> "
+                teks += (f"• <code>{_tgl_id(row['tanggal'])}</code> "
                          f"<b>{row['nama'] or row['emp_id']}</b> ({row['leave_type']})\n")
             elif jenis == "lembur":
-                teks += (f"• <code>{row['tanggal']}</code> <b>{row['nama'] or row['emp_id']}</b>"
+                teks += (f"• <code>{_tgl_id(row['tanggal'])}</code> <b>{row['nama'] or row['emp_id']}</b>"
                          f" — {fmt_rp(row['nominal']).lstrip('+')} [{row['status']}]\n")
             else:
-                teks += (f"• <code>{row['tanggal']}</code> <b>{row['nama'] or row['emp_id']}</b>"
+                teks += (f"• <code>{_tgl_id(row['tanggal'])}</code> <b>{row['nama'] or row['emp_id']}</b>"
                          f" — {fmt_rp(row['amount']).lstrip('+')} [{row['status']}]\n")
         if d["jumlah"] > d["tampil"]:
             teks += (f"\n<i>Menampilkan {d['tampil']} dari {d['jumlah']} baris — "
