@@ -2,7 +2,7 @@
 import json
 import os
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
@@ -216,25 +216,101 @@ def rentang_tanggal(kunci: str, mulai_custom: Optional[str] = None,
     return mulai.isoformat(), hari_ini.isoformat()
 
 
+def awal_periode(label: str) -> str:
+    """Tanggal awal sebuah period_label: 'YYYY-MM' -> tgl 1, 'YYYY-Www' -> hari Senin pekan itu."""
+    lbl = str(label or "").strip()
+    if re.fullmatch(r"\d{4}-\d{2}", lbl):
+        return lbl + "-01"
+    m = re.fullmatch(r"(\d{4})-W(\d{1,2})", lbl)
+    if m:
+        try:
+            return date.fromisocalendar(int(m.group(1)), int(m.group(2)), 1).isoformat()
+        except ValueError:
+            return ""
+    return ""
+
+
+def label_periode_dalam(mulai: str, selesai: str) -> List[str]:
+    """Label `period_label` yang jatuh di rentang: bulanan 'YYYY-MM' + mingguan ISO 'YYYY-Www'.
+
+    Dipakai laporan gaji supaya slip yang periodenya masuk rentang tetap terhitung
+    walau tanggal bayarnya di luar rentang (gaji dibayar di muka). Rentang panjang
+    (>62 hari) dilewati agar tidak memindai ratusan label minggu.
+    """
+    try:
+        d0 = date.fromisoformat(str(mulai))
+        d1 = date.fromisoformat(str(selesai))
+    except (TypeError, ValueError):
+        return []
+    if d1 < d0 or (d1 - d0).days > 62:
+        return []
+    labels = {d0.strftime("%Y-%m"), d1.strftime("%Y-%m")}
+    hari = d0
+    while hari <= d1:
+        iso = hari.isocalendar()
+        labels.add("%04d-W%02d" % (iso[0], iso[1]))
+        hari += timedelta(days=1)
+    return sorted(labels)
+
+
+def bulan_data_awal() -> str:
+    """Bulan paling awal yang punya data (format YYYY-MM), '' bila kosong."""
+    kandidat: List[str] = []
+    with db.get_conn() as conn:
+        for sql in ("SELECT MIN(paid_at) m FROM payrolls",
+                    "SELECT MIN(created_at) m FROM cash_advances",
+                    "SELECT MIN(work_date) m FROM attendances",
+                    "SELECT MIN(leave_date) m FROM leaves",
+                    "SELECT MIN(lembur_date) m FROM lembur"):
+            try:
+                baris = conn.execute(sql).fetchone()
+            except Exception:  # noqa: BLE001 - tabel opsional
+                continue
+            nilai = (baris["m"] if baris else None) or ""
+            if len(str(nilai)) >= 7:
+                kandidat.append(str(nilai)[:7])
+        baris = conn.execute(
+            "SELECT MIN(period_label) m FROM payrolls"
+            " WHERE period_label GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'").fetchone()
+        nilai = (baris["m"] if baris else None) or ""
+        if len(str(nilai)) >= 7:
+            kandidat.append(str(nilai)[:7])
+    return min(kandidat) if kandidat else ""
+
+
 def _baris_mentah(jenis: str, mulai: str, selesai: str) -> List[Dict[str, Any]]:
     """Ambil baris sesuai jenis laporan, dipetakan ke kolom seragam."""
     conf = JENIS[jenis]
     kol_tgl = conf["tanggal"]
     with db.get_conn() as conn:
         if jenis == "gaji":
+            lbl = label_periode_dalam(mulai, selesai)
+            args: List[Any] = [mulai, selesai]
+            extra = ""
+            if lbl:
+                extra = " OR p.period_label IN (%s)" % ", ".join("?" * len(lbl))
+                args += lbl
             rows = conn.execute(
                 """
                 SELECT p.id, p.emp_id, e.full_name AS nama, p.period_label AS periode,
                        p.base_salary, p.total_bonus, p.total_kasbon, p.net_salary,
                        p.paid_at, p.accept_status
                 FROM payrolls p LEFT JOIN employees e ON e.emp_id = p.emp_id
-                WHERE substr(p.paid_at, 1, 10) BETWEEN ? AND ?
-                """, (mulai, selesai)).fetchall()
-            data = [dict(r) for r in rows]
-            for d in data:
+                WHERE substr(p.paid_at, 1, 10) BETWEEN ? AND ?""" + extra, args).fetchall()
+            data = []
+            for r in rows:
+                d = dict(r)
+                bayar = (d.get("paid_at") or "")[:10]
+                awal = awal_periode(d.get("periode"))
+                # Gaji yang dibayar di muka (mis. slip Desember dibayar 27 Nov)
+                # masuk bulan periodenya, bukan bulan pembayarannya.
+                d["tanggal_efektif"] = max(bayar, awal) if awal else bayar
+                if not (mulai <= d["tanggal_efektif"] <= selesai):
+                    continue
                 d["status"] = {"accepted": "lunas", "pending": "menunggu",
                                "draft": "draft"}.get(d.get("accept_status"), "-")
-                d["tanggal"] = (d.get("paid_at") or "")[:10]
+                d["tanggal"] = bayar
+                data.append(d)
         elif jenis == "bonus":
             rows = conn.execute(
                 """
@@ -510,13 +586,14 @@ def teks_bantuan_laporan() -> str:
 
 def ringkasan_keuangan(mulai: str, selesai: str) -> Dict[str, int]:
     """Ringkasan semua komponen keuangan untuk periode tertentu."""
+    # Slip gaji: pakai baris laporan gaji (tanggal efektif) agar angka ringkasan
+    # selalu sama dengan daftar yang ditampilkan.
+    baris_gaji = _baris_mentah("gaji", mulai, selesai)
+
+    def _jum(kunci: str) -> int:
+        return sum(int(b.get(kunci) or 0) for b in baris_gaji)
+
     with db.get_conn() as conn:
-        p = conn.execute(
-            """SELECT COALESCE(SUM(base_salary),0) g, COALESCE(SUM(total_bonus),0) b,
-                      COALESCE(SUM(total_kasbon),0) k, COALESCE(SUM(net_salary),0) n,
-                      COUNT(*) c
-               FROM payrolls WHERE substr(paid_at,1,10) BETWEEN ? AND ?""",
-            (mulai, selesai)).fetchone()
         kas_aktif = conn.execute(
             "SELECT COALESCE(SUM(amount),0) t FROM cash_advances"
             " WHERE status='approved'").fetchone()["t"]
@@ -535,8 +612,9 @@ def ringkasan_keuangan(mulai: str, selesai: str) -> Dict[str, int]:
         kasbon_periode = conn.execute(
             "SELECT COALESCE(SUM(amount),0) t FROM cash_advances"
             " WHERE substr(created_at,1,10) BETWEEN ? AND ?", (mulai, selesai)).fetchone()["t"]
-    return {"gaji": int(p["g"]), "bonus_gaji": int(p["b"]), "kasbon_gaji": int(p["k"]),
-            "bersih": int(p["n"]), "gajian": int(p["c"]),
+    return {"gaji": _jum("base_salary"), "bonus_gaji": _jum("total_bonus"),
+            "kasbon_gaji": _jum("total_kasbon"), "bersih": _jum("net_salary"),
+            "gajian": len(baris_gaji),
             "kasbon_aktif": int(kas_aktif), "saldo_bonus": int(bonus_saldo),
             "hadir": int(hadir), "libur": int(libur),
             "bonus_periode": int(bonus_periode), "kasbon_periode": int(kasbon_periode)}

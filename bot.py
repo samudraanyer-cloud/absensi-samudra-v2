@@ -8,7 +8,7 @@ import re
 import subprocess
 import time as _jam_sistem
 from types import SimpleNamespace
-from datetime import datetime, timedelta, time
+from datetime import date, datetime, timedelta, time
 from typing import Any, Dict, Optional
 
 from aiogram import Bot, Dispatcher, F, Router
@@ -138,6 +138,9 @@ class AdminStates(StatesGroup):
     # Riwayat kasbon: rentang tanggal INPUT kasbon (ketik tgl-bulan-tahun)
     kasbon_rentang_mulai = State()
     kasbon_rentang_selesai = State()
+    # Laporan: rentang custom (ketik tgl 8 digit)
+    lap_tgl_mulai = State()
+    lap_tgl_selesai = State()
     # Monitoring: ubah ambang alert lewat pesan "suhu=70, ram=85, ..."
     waiting_alert = State()
 
@@ -7438,9 +7441,55 @@ def _sesi_lap(cb: CallbackQuery | Message) -> dict:
     return SESI_LAP.setdefault(uid, {"jenis": "gaji", "rentang": "bulan_ini"})
 
 
-def _rentang_lap(s: dict) -> str:
-    """Kunci rentang laporan aktif (default: bulan berjalan, mulai tgl 1)."""
-    return s.get("rentang") or "bulan_ini"
+NAMA_BULAN = ("Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
+              "Agustus", "September", "Oktober", "November", "Desember")
+
+
+def _bulan_lap(s: dict) -> str:
+    """Bulan laporan aktif (YYYY-MM). Default: bulan berjalan."""
+    b = str(s.get("bulan") or "")
+    return b if re.fullmatch(r"\d{4}-\d{2}", b) else db.now_wib().strftime("%Y-%m")
+
+
+def _label_bulan_lap(s: dict) -> str:
+    ym = _bulan_lap(s)
+    try:
+        return "%s %s" % (NAMA_BULAN[int(ym[5:7]) - 1], ym[:4])
+    except (ValueError, IndexError):
+        return ym
+
+
+def _geser_bulan(ym: str, delta: int) -> str:
+    """Geser bulan: '2026-12' + 1 -> '2027-01'."""
+    n = int(ym[:4]) * 12 + (int(ym[5:7]) - 1) + delta
+    return "%04d-%02d" % (n // 12, n % 12 + 1)
+
+
+def _batas_bulan_lap() -> tuple:
+    """(bulan paling awal yang punya data, bulan berjalan)."""
+    return (lap.bulan_data_awal() or "", db.now_wib().strftime("%Y-%m"))
+
+
+def _rentang_lap(s: dict) -> tuple:
+    """(mulai, selesai) laporan aktif: rentang custom bila dipilih, kalau tidak satu bulan."""
+    a, b = str(s.get("mulai") or ""), str(s.get("selesai") or "")
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", a) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", b):
+        return (a, b) if a <= b else (b, a)
+    ym = _bulan_lap(s)
+    tahun, bulan = int(ym[:4]), int(ym[5:7])
+    mulai = date(tahun, bulan, 1)
+    akhir = date(tahun + (bulan == 12), (bulan % 12) + 1, 1) - timedelta(days=1)
+    hari_ini = db.now_wib().date()
+    if akhir > hari_ini:
+        akhir = hari_ini
+    return mulai.isoformat(), akhir.isoformat()
+
+
+def _judul_periode_lap(s: dict) -> str:
+    mulai, selesai = _rentang_lap(s)
+    if s.get("mulai"):
+        return "%s s/d %s" % (mulai, selesai)
+    return "%s · %s s/d %s" % (_label_bulan_lap(s), mulai, selesai)
 
 
 def _teks_laporan_bonus_hari_ini(tanggal: str | None = None) -> str:
@@ -7506,12 +7555,14 @@ def _teks_laporan_bonus_hari_ini(tanggal: str | None = None) -> str:
 
 def _teks_laporan(s: dict) -> str:
     jenis = s["jenis"]
-    d = lap.ambil_laporan(jenis, _rentang_lap(s), "tanggal", batas=12)
-    rk = lap.ringkasan_keuangan(*lap.rentang_tanggal(_rentang_lap(s)))
+    mulai, selesai = _rentang_lap(s)
+    d = lap.ambil_laporan(jenis, "custom", "tanggal", batas=12,
+                          mulai_custom=mulai, selesai_custom=selesai)
+    rk = lap.ringkasan_keuangan(mulai, selesai)
     conf = lap.JENIS[jenis]
     teks = ("<b>📈 Laporan</b>\n"
             f"{GARIS}\n"
-            f"<b>{lap.JENIS_LABEL[jenis]}</b> · {lap.label_periode(d)}\n")
+            f"<b>{lap.JENIS_LABEL[jenis]}</b> · {_judul_periode_lap(s)}\n")
 
     # Ringkasan disesuaikan dengan jenis laporan yang sedang dibuka.
     if jenis == "gaji":
@@ -7622,16 +7673,25 @@ def _kb_laporan(s: dict) -> InlineKeyboardMarkup:
     ]
     # Pola kanan-kiri: 2 kolom per baris (6 kategori -> 3 baris).
     rows = [jenis[i:i + 2] for i in range(0, len(jenis), 2)]
-    # Baris 1 = saringan periode laporan (bukan kategori): satu strip di atas menu.
-    rng_aktif = _rentang_lap(s)
-    pilih = [
+    # Baris 1 = navigasi bulan + rentang custom (bukan menu kategori).
+    ym = _bulan_lap(s)
+    awal, ini = _batas_bulan_lap()
+    kiri_lock = bool(awal) and ym <= awal
+    kanan_lock = ym >= ini
+    judul = _label_bulan_lap(s)
+    if s.get("mulai"):
+        judul = "%s (%s-%s)" % (_label_bulan_lap(s), str(s["mulai"])[8:10],
+                                str(s["selesai"])[8:10])
+    rows.insert(0, [
         InlineKeyboardButton(
-            text=("▸" if k == rng_aktif else "") + lbl,
-            callback_data=f"lap:rng:{k}")
-        for k, lbl in (("7_hari", "7hr"), ("30_hari", "30hr"),
-                       ("bulan_ini", "Bln ini"), ("bulan_lalu", "Bln lalu"))
-    ]
-    rows.insert(0, pilih)
+            text=("🔒" if kiri_lock else "◀"),
+            callback_data=("lap:bln:lock" if kiri_lock else "lap:bln:-1")),
+        InlineKeyboardButton(text=judul, callback_data="lap:bln:now"),
+        InlineKeyboardButton(
+            text=("🔒" if kanan_lock else "▶"),
+            callback_data=("lap:bln:lock" if kanan_lock else "lap:bln:+1")),
+        InlineKeyboardButton(text="📅 Range", callback_data="lap:rng"),
+    ])
     rows.append([
         InlineKeyboardButton(text="📄 Export PDF", callback_data="lap:pdf"),
         InlineKeyboardButton(text="💰 Laporan Keuangan", callback_data="admin:keuangan"),
@@ -7670,14 +7730,95 @@ async def cb_lap_jenis(cb: CallbackQuery, state: FSMContext) -> None:
     await _render(cb, _teks_laporan(s), _kb_laporan(s))
 
 
-@router.callback_query(F.data.startswith("lap:rng:"))
-async def cb_lap_rng(cb: CallbackQuery, state: FSMContext) -> None:
+def _teks_minta_tgl_lap(a: str, b: str) -> str:
+    return (
+        "<b>🗓️ Rentang Custom Laporan</b>\n"
+        f"{GARIS}\n"
+        f"Rentang sekarang: <code>{a} s/d {b}</code>\n\n"
+        "Ketik <b>tanggal mulai</b> dalam 8 digit\n"
+        "<code>ttblththth</code> — tgl(2) bulan(2) tahun(4)\n"
+        "Contoh 1 Desember 2026: <code>01122026</code>"
+    )
+
+
+@router.callback_query(F.data.startswith("lap:bln:"))
+async def cb_lap_bulan(cb: CallbackQuery, state: FSMContext) -> None:
+    """Panah kiri/kanan = geser bulan; gembok = sudah di bulan paling ujung."""
     if not await _get_admin_or_notify(cb):
         return
-    await state.clear()
+    aksi = cb.data.split(":", 2)[2]
     s = _sesi_lap(cb)
-    s["rentang"] = cb.data.split(":", 2)[2]
+    if aksi == "lock":
+        await cb.answer("Sudah di bulan paling ujung, tidak bisa digeser lagi.",
+                        show_alert=False)
+        return
+    await state.clear()
+    s.pop("mulai", None)
+    s.pop("selesai", None)
+    awal, ini = _batas_bulan_lap()
+    if aksi == "now":
+        s["bulan"] = ini
+    else:
+        try:
+            delta = int(aksi)
+        except ValueError:
+            delta = 0
+        ym = _geser_bulan(_bulan_lap(s), delta)
+        if (awal and ym < awal) or ym > ini:
+            await cb.answer("Batas bulan tercapai.", show_alert=False)
+            return
+        s["bulan"] = ym
     await _render(cb, _teks_laporan(s), _kb_laporan(s))
+
+
+@router.callback_query(F.data == "lap:rng")
+async def cb_lap_range(cb: CallbackQuery, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(cb):
+        return
+    s = _sesi_lap(cb)
+    await state.clear()
+    await state.set_state(AdminStates.lap_tgl_mulai)
+    a, b = _rentang_lap(s)
+    await _render(cb, _teks_minta_tgl_lap(a, b), kb_input("admin:laporan"))
+
+
+@router.message(AdminStates.lap_tgl_mulai)
+async def st_lap_tgl_mulai(msg: Message, state: FSMContext) -> None:
+    emp = await _get_admin_or_notify(msg)
+    if not emp:
+        return
+    tgl = _parse_tgl_ketik(msg.text or "")
+    if not tgl:
+        await msg.answer("Format tanggal salah. Ketik 8 digit, contoh "
+                         "<code>01122026</code> (1 Des 2026).",
+                         parse_mode="HTML", reply_markup=kb_input("admin:laporan"))
+        return
+    await state.update_data(lap_mulai=tgl)
+    await state.set_state(AdminStates.lap_tgl_selesai)
+    await msg.answer(
+        f"Mulai: <code>{tgl}</code>\n"
+        "Sekarang ketik <b>tanggal akhir</b> (8 digit), contoh <code>27122026</code>",
+        parse_mode="HTML", reply_markup=kb_input("admin:laporan"))
+
+
+@router.message(AdminStates.lap_tgl_selesai)
+async def st_lap_tgl_selesai(msg: Message, state: FSMContext) -> None:
+    emp = await _get_admin_or_notify(msg)
+    if not emp:
+        return
+    tgl = _parse_tgl_ketik(msg.text or "")
+    if not tgl:
+        await msg.answer("Format tanggal salah. Ketik 8 digit, contoh "
+                         "<code>27122026</code> (27 Des 2026).",
+                         parse_mode="HTML", reply_markup=kb_input("admin:laporan"))
+        return
+    data = await state.get_data()
+    a, b = sorted([str(data.get("lap_mulai") or tgl), tgl])
+    s = _sesi_lap(msg)
+    s["mulai"], s["selesai"] = a, b
+    s["bulan"] = a[:7]
+    await state.clear()
+    await msg.answer(_teks_laporan(s), reply_markup=_kb_laporan(s), parse_mode="HTML")
 
 
 @router.callback_query(F.data == "lap:pdf")
@@ -7686,17 +7827,19 @@ async def cb_lap_pdf(cb: CallbackQuery, state: FSMContext) -> None:
         return
     await state.clear()
     s = _sesi_lap(cb)
-    d = lap.ambil_laporan(s["jenis"], _rentang_lap(s), "tanggal")
+    mulai, selesai = _rentang_lap(s)
+    d = lap.ambil_laporan(s["jenis"], "custom", "tanggal",
+                          mulai_custom=mulai, selesai_custom=selesai)
     if not d["data"]:
         await cb.answer("Tidak ada data untuk diekspor.", show_alert=True)
         return
-    rk = lap.ringkasan_keuangan(*lap.rentang_tanggal(_rentang_lap(s)))
+    rk = lap.ringkasan_keuangan(mulai, selesai)
     path = lap.buat_pdf(s["jenis"], d, rk)
     await cb.answer("PDF dibuat")
     await cb.message.answer_document(
         FSInputFile(path),
         caption=(f"<b>{lap.JENIS[s['jenis']]['judul']}</b>\n"
-                 f"Periode: <code>{lap.label_periode(d)}</code>\n"
+                 f"Periode: <code>{_judul_periode_lap(s)}</code>\n"
                  f"{d['jumlah']} baris"),
         parse_mode="HTML",
     )
