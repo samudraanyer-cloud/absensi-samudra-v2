@@ -7435,7 +7435,12 @@ SESI_LAP: dict[int, dict] = {}
 def _sesi_lap(cb: CallbackQuery | Message) -> dict:
     """Ambil/atur kategori laporan aktif untuk admin ini."""
     uid = cb.from_user.id if cb.from_user else 0
-    return SESI_LAP.setdefault(uid, {"jenis": "gaji"})
+    return SESI_LAP.setdefault(uid, {"jenis": "gaji", "rentang": "bulan_ini"})
+
+
+def _rentang_lap(s: dict) -> str:
+    """Kunci rentang laporan aktif (default: bulan berjalan, mulai tgl 1)."""
+    return s.get("rentang") or "bulan_ini"
 
 
 def _teks_laporan_bonus_hari_ini(tanggal: str | None = None) -> str:
@@ -7501,8 +7506,8 @@ def _teks_laporan_bonus_hari_ini(tanggal: str | None = None) -> str:
 
 def _teks_laporan(s: dict) -> str:
     jenis = s["jenis"]
-    d = lap.ambil_laporan(jenis, "30", "tanggal", batas=12)
-    rk = lap.ringkasan_keuangan(*lap.rentang_tanggal("30"))
+    d = lap.ambil_laporan(jenis, _rentang_lap(s), "tanggal", batas=12)
+    rk = lap.ringkasan_keuangan(*lap.rentang_tanggal(_rentang_lap(s)))
     conf = lap.JENIS[jenis]
     teks = ("<b>📈 Laporan</b>\n"
             f"{GARIS}\n"
@@ -7617,6 +7622,16 @@ def _kb_laporan(s: dict) -> InlineKeyboardMarkup:
     ]
     # Pola kanan-kiri: 2 kolom per baris (6 kategori -> 3 baris).
     rows = [jenis[i:i + 2] for i in range(0, len(jenis), 2)]
+    rng_aktif = _rentang_lap(s)
+    pilih = [
+        InlineKeyboardButton(
+            text=("▸ " if k == rng_aktif else "") + lbl,
+            callback_data=f"lap:rng:{k}")
+        for k, lbl in (("7_hari", "7 hari"), ("30_hari", "30 hari"),
+                       ("bulan_ini", "Bulan ini"), ("bulan_lalu", "Bulan lalu"))
+    ]
+    rows.append(pilih[:2])
+    rows.append(pilih[2:])
     rows.append([
         InlineKeyboardButton(text="📄 Export PDF", callback_data="lap:pdf"),
         InlineKeyboardButton(text="💰 Laporan Keuangan", callback_data="admin:keuangan"),
@@ -7655,17 +7670,27 @@ async def cb_lap_jenis(cb: CallbackQuery, state: FSMContext) -> None:
     await _render(cb, _teks_laporan(s), _kb_laporan(s))
 
 
+@router.callback_query(F.data.startswith("lap:rng:"))
+async def cb_lap_rng(cb: CallbackQuery, state: FSMContext) -> None:
+    if not await _get_admin_or_notify(cb):
+        return
+    await state.clear()
+    s = _sesi_lap(cb)
+    s["rentang"] = cb.data.split(":", 2)[2]
+    await _render(cb, _teks_laporan(s), _kb_laporan(s))
+
+
 @router.callback_query(F.data == "lap:pdf")
 async def cb_lap_pdf(cb: CallbackQuery, state: FSMContext) -> None:
     if not await _get_admin_or_notify(cb):
         return
     await state.clear()
     s = _sesi_lap(cb)
-    d = lap.ambil_laporan(s["jenis"], "30", "tanggal")
+    d = lap.ambil_laporan(s["jenis"], _rentang_lap(s), "tanggal")
     if not d["data"]:
         await cb.answer("Tidak ada data untuk diekspor.", show_alert=True)
         return
-    rk = lap.ringkasan_keuangan(*lap.rentang_tanggal("30"))
+    rk = lap.ringkasan_keuangan(*lap.rentang_tanggal(_rentang_lap(s)))
     path = lap.buat_pdf(s["jenis"], d, rk)
     await cb.answer("PDF dibuat")
     await cb.message.answer_document(
