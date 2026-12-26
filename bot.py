@@ -7622,16 +7622,16 @@ def _kb_laporan(s: dict) -> InlineKeyboardMarkup:
     ]
     # Pola kanan-kiri: 2 kolom per baris (6 kategori -> 3 baris).
     rows = [jenis[i:i + 2] for i in range(0, len(jenis), 2)]
+    # Baris 1 = saringan periode laporan (bukan kategori): satu strip di atas menu.
     rng_aktif = _rentang_lap(s)
     pilih = [
         InlineKeyboardButton(
-            text=("▸ " if k == rng_aktif else "") + lbl,
+            text=("▸" if k == rng_aktif else "") + lbl,
             callback_data=f"lap:rng:{k}")
-        for k, lbl in (("7_hari", "7 hari"), ("30_hari", "30 hari"),
-                       ("bulan_ini", "Bulan ini"), ("bulan_lalu", "Bulan lalu"))
+        for k, lbl in (("7_hari", "7hr"), ("30_hari", "30hr"),
+                       ("bulan_ini", "Bln ini"), ("bulan_lalu", "Bln lalu"))
     ]
-    rows.append(pilih[:2])
-    rows.append(pilih[2:])
+    rows.insert(0, pilih)
     rows.append([
         InlineKeyboardButton(text="📄 Export PDF", callback_data="lap:pdf"),
         InlineKeyboardButton(text="💰 Laporan Keuangan", callback_data="admin:keuangan"),
