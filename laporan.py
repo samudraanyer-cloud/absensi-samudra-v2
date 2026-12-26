@@ -274,19 +274,27 @@ def _baris_mentah(jenis: str, mulai: str, selesai: str) -> List[Dict[str, Any]]:
                 """
                 SELECT p.id, p.emp_id, e.full_name AS nama, p.period_label AS periode,
                        p.base_salary, p.total_bonus, p.total_kasbon, p.net_salary,
-                       p.paid_at, p.accept_status
+                       p.paid_at, p.notified_at, p.accept_status
                 FROM payrolls p LEFT JOIN employees e ON e.emp_id = p.emp_id
-                WHERE substr(p.paid_at, 1, 10) BETWEEN ? AND ?
-                """, (mulai, selesai)).fetchall()
-            data = [dict(r) for r in rows]
-            for d in data:
+                WHERE (substr(p.paid_at, 1, 10) BETWEEN ? AND ?
+                       OR substr(COALESCE(p.notified_at, ''), 1, 10) BETWEEN ? AND ?)
+                """, (mulai, selesai, mulai, selesai)).fetchall()
+            data = []
+            for r in rows:
+                d = dict(r)
                 bayar = (d.get("paid_at") or "")[:10]
-                # Laporan gaji mengikuti TANGGAL BAYAR (kapan uang diserahkan),
-                # bukan periode kerja; period_label hanya info periode slip.
-                d["tanggal_efektif"] = bayar
+                notif = (d.get("notified_at") or "")[:10]
+                # Slip DRAFT dibuat saat buka slip (paid_at = waktu dibuat, belum tentu
+                # hari penyerahan). Bila ada, notifikasi penyerahan (notified_at) adalah
+                # saat uang benar-benar diserahkan -> pakai itu.
+                serah = notif or bayar
+                d["tanggal_efektif"] = serah
                 d["status"] = {"accepted": "lunas", "pending": "menunggu",
                                "draft": "draft"}.get(d.get("accept_status"), "-")
-                d["tanggal"] = bayar
+                d["tanggal"] = serah
+                if not (mulai <= serah <= selesai):
+                    continue
+                data.append(d)
         elif jenis == "bonus":
             rows = conn.execute(
                 """
