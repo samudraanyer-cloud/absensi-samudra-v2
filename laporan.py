@@ -216,20 +216,6 @@ def rentang_tanggal(kunci: str, mulai_custom: Optional[str] = None,
     return mulai.isoformat(), hari_ini.isoformat()
 
 
-def awal_periode(label: str) -> str:
-    """Tanggal awal sebuah period_label: 'YYYY-MM' -> tgl 1, 'YYYY-Www' -> hari Senin pekan itu."""
-    lbl = str(label or "").strip()
-    if re.fullmatch(r"\d{4}-\d{2}", lbl):
-        return lbl + "-01"
-    m = re.fullmatch(r"(\d{4})-W(\d{1,2})", lbl)
-    if m:
-        try:
-            return date.fromisocalendar(int(m.group(1)), int(m.group(2)), 1).isoformat()
-        except ValueError:
-            return ""
-    return ""
-
-
 def label_periode_dalam(mulai: str, selesai: str) -> List[str]:
     """Label `period_label` yang jatuh di rentang: bulanan 'YYYY-MM' + mingguan ISO 'YYYY-Www'.
 
@@ -284,33 +270,23 @@ def _baris_mentah(jenis: str, mulai: str, selesai: str) -> List[Dict[str, Any]]:
     kol_tgl = conf["tanggal"]
     with db.get_conn() as conn:
         if jenis == "gaji":
-            lbl = label_periode_dalam(mulai, selesai)
-            args: List[Any] = [mulai, selesai]
-            extra = ""
-            if lbl:
-                extra = " OR p.period_label IN (%s)" % ", ".join("?" * len(lbl))
-                args += lbl
             rows = conn.execute(
                 """
                 SELECT p.id, p.emp_id, e.full_name AS nama, p.period_label AS periode,
                        p.base_salary, p.total_bonus, p.total_kasbon, p.net_salary,
                        p.paid_at, p.accept_status
                 FROM payrolls p LEFT JOIN employees e ON e.emp_id = p.emp_id
-                WHERE substr(p.paid_at, 1, 10) BETWEEN ? AND ?""" + extra, args).fetchall()
-            data = []
-            for r in rows:
-                d = dict(r)
+                WHERE substr(p.paid_at, 1, 10) BETWEEN ? AND ?
+                """, (mulai, selesai)).fetchall()
+            data = [dict(r) for r in rows]
+            for d in data:
                 bayar = (d.get("paid_at") or "")[:10]
-                awal = awal_periode(d.get("periode"))
-                # Gaji yang dibayar di muka (mis. slip Desember dibayar 27 Nov)
-                # masuk bulan periodenya, bukan bulan pembayarannya.
-                d["tanggal_efektif"] = max(bayar, awal) if awal else bayar
-                if not (mulai <= d["tanggal_efektif"] <= selesai):
-                    continue
+                # Laporan gaji mengikuti TANGGAL BAYAR (kapan uang diserahkan),
+                # bukan periode kerja; period_label hanya info periode slip.
+                d["tanggal_efektif"] = bayar
                 d["status"] = {"accepted": "lunas", "pending": "menunggu",
                                "draft": "draft"}.get(d.get("accept_status"), "-")
                 d["tanggal"] = bayar
-                data.append(d)
         elif jenis == "bonus":
             rows = conn.execute(
                 """
