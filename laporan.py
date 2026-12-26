@@ -417,8 +417,15 @@ def ambil_laporan(jenis: str, rentang: str = "30", sortir: str = "tanggal",
     elif sortir == "emp":
         data.sort(key=lambda d: (str(d.get("emp_id") or ""), d.get("tanggal") or ""))
     else:
-        data.sort(key=lambda d: (str(d.get("tanggal") or ""), str(d.get("emp_id") or "")),
-                  reverse=True)
+        if jenis == "gaji":
+            # urutkan pakai tanggal efektif (bayar / awal periode), bukan paid_at mentah:
+            # slip yang dibayar di muka (27-11) tidak boleh menimpa urutan bulan Desember.
+            data.sort(key=lambda d: (str(d.get("tanggal_efektif") or d.get("tanggal") or ""),
+                                    str(d.get("paid_at") or ""),
+                                    str(d.get("emp_id") or "")), reverse=True)
+        else:
+            data.sort(key=lambda d: (str(d.get("tanggal") or ""), str(d.get("emp_id") or "")),
+                      reverse=True)
 
     total = {}
     for kol in JENIS[jenis]["total"]:
